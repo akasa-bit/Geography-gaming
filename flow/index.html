@@ -169,9 +169,15 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     <p>同じソルバーを画面とは別に長時間回し、理論解・実験値と比べた結果です。</p>
     <div class="scroll"><table id="val">
       <thead><tr><th>試験</th><th>条件</th><th class="n">このソルバー</th><th class="n">基準値</th></tr></thead>
-      <tbody></tbody>
+      <tbody>
+        <tr><td>まっすぐな水路の速度分布(ポアズイユ流)</td><td>川幅 40 格子, Re = 20</td><td class="n">最大/平均 1.498<br>理論解との差 0.07%</td><td class="n">1.5(放物線)</td></tr>
+        <tr><td>円柱の後ろの渦列, 川幅の 10% をふさぐ</td><td>Re = 100, 直径 20 格子</td><td class="n">St 0.193<br>C<sub>D</sub> 1.71</td><td class="n">壁の影響あり</td></tr>
+        <tr><td>同じ, 川幅の 5% をふさぐ</td><td>Re = 100, 直径 20 格子</td><td class="n">St 0.177<br>C<sub>D</sub> 1.55</td><td class="n">壁の影響あり</td></tr>
+        <tr><td>同じ, 格子を 1.5 倍細かく</td><td>Re = 100, 直径 30 格子</td><td class="n">St 0.177<br>C<sub>D</sub> 1.52</td><td class="n">格子による差 約1%</td></tr>
+        <tr><td>壁の影響ゼロへ外挿</td><td>上の 10% と 5% から直線外挿</td><td class="n">St 0.161<br>C<sub>D</sub> 1.38</td><td class="n">St 0.165<br>C<sub>D</sub> 約1.33〜1.40</td></tr>
+      </tbody>
     </table></div>
-    <p class="note" id="val-note"></p>
+    <p class="note">円柱の基準値は、ストローハル数が Williamson(1996)の実験式 St = 0.2665 − 1.018/√Re、抗力係数が2次元数値計算の文献値の範囲。円柱の試験は乱流モデルなし(C<sub>s</sub> = 0)で行い、C<sub>s</sub> = 0.1 にしても St の差は 0.2% でした。岸が近いほど流れが絞られて St と C<sub>D</sub> が大きくなるので、画面の水路(障害物が川幅の1割ほど)では表示値が基準値よりやや大きく出ます。</p>
   </div>
 </section>
 <script src="app.js"></script>
