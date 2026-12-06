@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>川の侵食と運搬</title>
+<title>川の侵食・運搬・堆積</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 /* VOICE 実験室の道具: 静かで正確、数字は読みやすく
-   IDEA 真上から見た川の模型。流れが土の岸を削り、濁りになって下流へ運ばれていく
-   PICTURE 川そのもの。黒い大地の中を青い流れが走り、削られている岸が橙に光り、土砂が黄色く流れる
-   COLOUR 黒の地、水の青、土砂の黄土、侵食の橙、岩の灰色。強調は水色
+   IDEA 真上から見た川の模型。流れが土の岸を削り、濁りになって下流へ運ばれ、流れの弱い所に州を作る
+   PICTURE 川そのもの。黒い大地の中を青い流れが走り、削られている岸が橙に光り、土砂が黄色く流れ、白っぽい砂の州が育つ
+   COLOUR 黒の地、水の青、土砂の黄土、侵食の橙、堆積の砂色(変化の表示では緑)、岩の灰色。強調は水色
    TYPE Zen Kaku Gothic New(本文と見出し)+ Inter(数値)
    LAYOUT 見出しと計測値を1段 → 川(全幅)→ 操作パネル4区画 → 流速と粒径の図・計算の中身・検証。600px以下は縦積み */
 :root{color-scheme:dark;--bg:#000;--panel:#0a0c0f;--line:#1c2128;--ink:#e7edf3;--mute:#8d99a8;--acc:#3fcdec;--accdim:#0f3a48}
@@ -36,7 +36,7 @@ header p{margin:0;color:var(--mute)}
 .bar.speed{background:linear-gradient(90deg,#000,#061530 16%,#0c3f93 36%,#1879db 55%,#2cbde8 72%,#95eaf3 87%,#f6fffe);outline:1px solid var(--line)}
 .bar.mix{background:linear-gradient(90deg,#061530,#0c3f93 25%,#1879db 45%,#2cbde8 62%,#95eaf3 74%,#000 74%,#000 78%,#7a5c25 78%,#f2b84b);outline:1px solid var(--line)}
 .bar.shear{background:linear-gradient(90deg,#000,#0b2247 30%,#2a5fa8 49.5%,#c2410c 50.5%,#ff8a1f 70%,#ffd76a 88%,#fffbe6);outline:1px solid var(--line)}
-.bar.change{background:linear-gradient(90deg,#ff6a1a,#ff6a1a 12%,transparent 12%)}
+.bar.change{background:linear-gradient(90deg,#ff6a1a,#ff6a1a 12%,transparent 12%,transparent 88%,#35d6a4 88%)}
 .ticks{display:flex;justify-content:space-between;font:13px Inter,sans-serif;color:var(--mute)}
 .tank{position:relative;width:100%;border-block:1px solid #3a332b;background:#000}
 .tank canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
@@ -96,14 +96,14 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
 <body>
 <header class="band">
   <div>
-    <h1>川の侵食と運搬</h1>
-    <p>流れが土の岸を削り(侵食)、削られた土砂を下流へ運ぶ(運搬)様子を、真上から見た川で計算します。1格子は 5 m、水深は 2 m です。堆積はまだ入っていません。</p>
+    <h1>川の侵食・運搬・堆積</h1>
+    <p>流れが土の岸を削り(侵食)、土砂を下流へ運び(運搬)、流れの弱い所に積もらせる(堆積)様子を、真上から見た川で計算します。1格子は 5 m、水深は 2 m です。</p>
   </div>
   <dl class="stats">
     <div><dt>限界流速</dt><dd class="re" id="uc">—</dd><small id="uc-l"></small></div>
     <div><dt>土砂の運ばれ方</dt><dd id="mode">—</dd><small id="mode-l"></small></div>
-    <div><dt>削られた面積</dt><dd id="area">—</dd><small id="area-l"></small></div>
-    <div><dt>土砂の行方</dt><dd id="fate">—</dd><small id="fate-l"></small></div>
+    <div><dt>削られた土砂</dt><dd id="area">—</dd><small id="area-l"></small></div>
+    <div><dt>堆積した土砂</dt><dd id="dep">—</dd><small id="dep-l"></small></div>
   </dl>
 </header>
 
@@ -118,13 +118,14 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     <span>→ 下流</span>
   </div>
   <div class="tank" id="tank"><canvas id="sim" aria-label="真上から見た川。ドラッグで土・岩・水路を描く"></canvas></div>
-  <p class="probe"><span class="perf num" id="perf"></span><span id="probe">川の上にポインタを置くと、その地点の流速と土砂の濃さを表示します。点線は最初の岸の位置です。</span></p>
+  <p class="probe"><span class="perf num" id="perf"></span><span id="probe">川の上にポインタを置くと、その地点の流速・土砂の濃さ・堆積の厚さを表示します。点線は最初の岸の位置です。</span></p>
 
   <div class="ctrl">
     <fieldset>
       <legend class="h">川と土砂の条件</legend>
       <label class="r"><span>流入の流速 <b id="u-v" class="num"></b></span><input type="range" id="u" min="3" max="50" value="15"></label>
-      <label class="r"><span>岸の土の粒径 <b id="d-v" class="num"></b></span><input type="range" id="d" min="0" max="100" value="63"></label>
+      <label class="r"><span>土砂の粒径 <b id="d-v" class="num"></b></span><input type="range" id="d" min="0" max="100" value="63"></label>
+      <label class="r"><span>上流からの土砂 <b id="s-v" class="num"></b></span><input type="range" id="s" min="0" max="10" value="2"></label>
       <label class="r"><span>地形変化の速さ <b id="k-v" class="num"></b></span><input type="range" id="k" min="-4" max="4" value="0"></label>
     </fieldset>
     <fieldset>
@@ -135,8 +136,9 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
         <button data-p="narrow">狭窄部</button>
         <button data-p="groyne">水制</button>
         <button data-p="island">中州</button>
+        <button data-p="mouth">河口</button>
       </div>
-      <p class="hint">護岸は蛇行の2つ目のカーブの外側だけを岩で固めた地形、中州は岩の島です。</p>
+      <p class="hint">護岸は蛇行の2つ目のカーブの外側だけを岩で固めた地形、中州は岩の島、河口は川が広い水面に出る所です。</p>
     </fieldset>
     <fieldset>
       <legend class="h">地形を描く</legend>
@@ -153,8 +155,9 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
       <div class="seg seg3" id="view">
         <button data-v="mix" aria-pressed="true">流れと土砂</button>
         <button data-v="shear" aria-pressed="false">侵食力</button>
-        <button data-v="change" aria-pressed="false">削れた所</button>
+        <button data-v="change" aria-pressed="false">地形の変化</button>
       </div>
+      <label class="ck"><input type="checkbox" id="depo" checked>堆積を計算する</label>
       <label class="ck"><input type="checkbox" id="helical" checked>カーブのらせん流を補正する</label>
       <label class="ck"><input type="checkbox" id="parts" checked>流跡粒子を流す</label>
       <div class="row"><button id="pause" aria-pressed="false">一時停止</button></div>
@@ -165,10 +168,10 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
 <section class="band about">
   <div>
     <h2>流速と粒径で決まる、土砂の3つの状態</h2>
-    <p>白い点がいまの条件(流入の流速と粒径)、点線は川の中でいちばん速い所までの幅です。点が橙の線より上にあれば、その粒は動きます。</p>
+    <p>白い点がいまの条件(流入の流速と粒径)、点線は川の中でいちばん速い所までの幅です。橙の線より上では岸が削られ、下では運ばれてきた粒が沈んで止まります。同じ川の中でも、速い所で侵食、遅い所で堆積が同時に起きます。</p>
     <div class="fig"><svg id="chart" role="img" aria-label="粒径と流速の図"></svg></div>
-    <p class="key"><span><i style="background:#ff8a1f"></i>動き出す限界(シールズの限界掃流力)</span><span><i style="background:#3fcdec"></i>浮遊が始まる限界(摩擦速度 = 沈降速度)</span></p>
-    <p>教科書のユールストローム図のうち、砂と礫の部分にあたります。粘土やシルトは粒どうしがくっつくので細かいほど削れにくくなりますが、ここで使っている式はその効果を含まないので、粒径は 0.1 mm 以上に限っています。</p>
+    <p class="key"><span><i style="background:#ff8a1f"></i>動き出す限界(シールズの限界掃流力)</span><span><i style="background:#3fcdec"></i>浮遊が始まる限界(摩擦速度 = 沈降速度)</span><span><i style="background:#e4d9bd"></i>沈んで止まる限界(左下の点線)</span></p>
+    <p>教科書のユールストローム図のうち、砂と礫の部分にあたります。この範囲では「動き出す流速」と「沈んで止まる流速」はほぼ同じで、差が出るのは 0.12 mm より細かい砂だけです(図の左下。岸は削れないが、浮いている砂は沈まずに運ばれる範囲)。ユールストローム図で侵食と堆積の線が大きく離れるのは粘土やシルトで、粒どうしがくっついて削れにくくなるためです。ここで使っている式はその効果を含まないので、粒径は 0.1 mm 以上に限っています。</p>
 
     <h2 style="margin-top:32px">計算の中身</h2>
     <h3>流れ: 川底の摩擦を入れた平面2次元の流れ</h3>
@@ -180,20 +183,29 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     <p>岸の後退の速さは、掃流力が限界を超えた分に比例させています(超過掃流力則)。流速は掃流力の平方根に比例するので、τ/τ<sub>c</sub> = (u/u<sub>c</sub>)² です。u は岸から 3 格子以内でいちばん速い流速です。</p>
     <div class="eq">岸の後退速度 = K (τ / τ<sub>c</sub> − 1)&nbsp;&nbsp;(τ &gt; τ<sub>c</sub> のとき)</div>
     <p>土の削れにくさには場所ごとに ±20% のむらを付けています。</p>
-    <h3>運搬: 削られた土砂は濁りとして流れに乗る</h3>
-    <p>削られた土砂は濃度 c として水に入り、流れに運ばれながら広がります。流れと同じ格子ボルツマン法(5方向)で解いていて、岸や岩を通り抜ける量はゼロです。</p>
-    <div class="eq">∂c/∂t + <b>u</b>·∇c = D∇²c + (侵食で入る量)</div>
-    <p>運ばれ方の名前(掃流・浮遊)は、沈降速度 w<sub>s</sub>(Soulsby 1997)と摩擦速度 u<sub>*</sub> の比、ラウス数 P = w<sub>s</sub> / (0.4 u<sub>*</sub>) で分けています(2.5 より大きいと掃流、1.2 より小さいと浮遊)。</p>
+    <h3>運搬: 土砂は流れに乗り、礫は水より遅く進む</h3>
+    <p>削られた土砂と上流から入る土砂は、濃度 c として流れに運ばれながら広がります。流れと同じ格子ボルツマン法(5方向)で解いていて、岸や岩を通り抜ける量はゼロです。</p>
+    <div class="eq">∂c/∂t + ∇·(α <b>u</b> c) = D∇²c + (侵食で入る量) − (堆積で出る量)</div>
+    <p>運ばれ方は、沈降速度 w<sub>s</sub>(Soulsby 1997)と摩擦速度 u<sub>*</sub> の比、ラウス数 P = w<sub>s</sub> / (0.4 u<sub>*</sub>) で分けています(2.5 より大きいと掃流、1.2 より小さいと浮遊)。浮遊する粒は水と同じ速さ(α = 1)で進みます。掃流の粒は川底を転がったり跳ねたりするので水より遅く、その速さは Engelund と Fredsøe(1976)の式で決めています。8 mm の礫なら、水の速さの 2〜4 割です。</p>
+    <div class="eq">掃流の粒の速さ = 10 u<sub>*</sub> (1 − 0.7 u<sub>*c</sub> / u<sub>*</sub>)</div>
+    <h3>堆積: 流れが弱まった所で沈む</h3>
+    <p>流速が「沈んで止まる流速 u<sub>d</sub>」を下回った所では、運ばれてきた土砂が沈降速度 w<sub>s</sub> で川底に沈みます。限界に近いほどゆっくり沈む形(Krone 1962 の堆積の式)にしています。u<sub>d</sub> は、動き出す流速と浮遊が始まる流速の小さいほうです。粒が大きいほど w<sub>s</sub> が大きいので、礫は流れが弱まるとすぐその場に止まり、細かい砂は遠くまで運ばれてから沈みます。</p>
+    <div class="eq">沈む量 = (w<sub>s</sub> / h) c (1 − τ / τ<sub>d</sub>)&nbsp;&nbsp;(τ &lt; τ<sub>d</sub> のとき),&nbsp;&nbsp;τ / τ<sub>d</sub> = (u/u<sub>d</sub>)²</div>
+    <p>沈んだ土砂は川底にたまって川を浅くし、水面まで積もると州になります。残りの水深の割合を e とすると、浅くなった所は川底の摩擦を 1/e³ 倍にして流れにくくし(同じ水面勾配で流せる水の量が e<sup>1.5</sup> 倍になる。シェジーの式)、水は州をよけて深い水路に集まります。浅瀬の上の実際の流速は「流せる水の量 ÷ 残りの水深」なので、堆積と侵食の判定にはこの値を使います。水がよけられるカーブの内側では、浅くなるほど流速が落ちて州が水面まで育ちます。川幅いっぱいに浅くなった所では、逆に流速が上がり、限界に戻った深さで堆積が止まります。</p>
+    <p>たまった土砂は固まっていないので、流速が限界を超えれば、岸の土より 2 割ほど削れやすい土として再び運ばれます。</p>
     <h3>カーブのらせん流の補正</h3>
     <p>本物の川のカーブでは、水面近くの水が外側へ、底近くの水が内側へ回るらせん状の流れが起きます。これが外側の川底を深く掘り、速い流れが外側に寄るので、カーブの外側(攻撃斜面)が削られます。真上から見た2次元の計算にはこの効果が入らず、そのままでは逆に内側の岸が削れます。そこで、蛇行の理論(Ikeda・Parker・Sawai 1981)が与える岸近くの流速の増減を、流線の曲率 C と川幅の半分 b から求めて掛けています。</p>
     <div class="eq">岸近くの流速の補正 = 1 ± ½ (A + F²) b C&nbsp;&nbsp;(外側で +, 内側で −)</div>
-    <p>A = 2.89 は、日本の10河川・45か所のカーブの実測から決められた係数です(須賀 1963)。F はフルード数です。曲率は川の中心で測り、補正の大きさは 0.3〜2 倍に制限しています。理論ではこの効果はカーブに入ってから少し遅れて現れますが、ここでは遅れを省いて、その場の曲率で決めています。表示の「カーブのらせん流を補正する」を外すと、補正なしの結果と見比べられます。</p>
+    <p>A = 2.89 は、日本の10河川・45か所のカーブの実測から決められた係数です(須賀 1963)。F はフルード数です。曲率は川の中心で測り、補正の大きさは 0.3〜2 倍に制限しています。理論ではこの効果はカーブに入ってから少し遅れて現れますが、ここでは遅れを省いて、その場の曲率で決めています。堆積の判定にも同じ補正を使い、川の中心からの距離に比例して、内側ほど流速を小さく見積もります。カーブの内側に州(滑走斜面)ができるのはこのためです。表示の「カーブのらせん流を補正する」を外すと、補正なしの結果と見比べられます。</p>
   </div>
   <div>
     <h2>この計算でわかること、わからないこと</h2>
     <p><b>地形変化は早回しです。</b>本物の岸が削れるには何時間も何年もかかるので、係数 K を大きくして早回ししています。どこが削れるか、流速や粒径でどう変わるかは式どおりですが、削れる速さの絶対値には意味がありません。土砂の濃さも早回しの分だけ濃く出るので、相対値として表示しています。</p>
-    <p><b>土砂はすべて水と同じ速さで運ばれます。</b>掃流(川底を転がる礫)は本当は水よりずっと遅く動きます。この違いは堆積を入れるときに扱います。いまは流れのよどみに土砂がたまり続けますが、沈みません。</p>
-    <p><b>削れるのは岸だけです。</b>川底が深くなる侵食(下方侵食)は入っていません。</p>
+    <p><b>州は「水面すれすれの浅瀬」です。</b>水面まで積もった所も陸にはせず、水がごくわずかに(同じ勾配の深い所の 5% ほどの量で)流れる浅瀬として扱います。州が水路を完全にふさぐと計算が続けられなくなるためです。州に草が生えて岸になっていく過程は入っていません。</p>
+    <p><b>土砂の粒径は1種類です。</b>本物の川では礫から泥までが混ざっていて、礫は上流側、砂や泥は下流側に分かれて積もります(扇状地と三角州の違い)。ここでは粒径を変えて計算し直すことで、その違いを見比べられます。</p>
+    <p><b>削れるのは岸と、たまった土砂だけです。</b>もとの川底が深くなる侵食(下方侵食)は入っていません。</p>
+    <p><b>流量は変わらないものとして判定します。</b>州や障害物で水路がせばまると、計算を守るために流入量を自動でしぼることがあります。本物の川では上流から来る水の量は変わらないので、侵食と堆積の判定には、しぼる前の流量に換算した流速を使っています。</p>
+    <p><b>上流からの土砂の量は相対値です。</b>画面の「運ばれる土砂」と同じ目盛りで、岸が盛んに削れている所の濁りがおよそ 1 です。</p>
     <p><b>蛇行が育つのは、ゆるく長いカーブだけです。</b>蛇行の理論では、波長が「水深 ÷ (2 × 摩擦係数)」(ここでは約 300 m)に比べて短い急カーブは、内側が削れてまっすぐになります。ひな形の蛇行は、波長が川幅の約11倍(約 660 m)の、実際の川に多い形にしてあります。自分で急なカーブを描くと、内側が削れることがあります。</p>
     <p><b>流れは下流ほど少し速くなります。</b>この計算法では圧力が下がると水がわずかに膨らむので、下流端の流速は上流端より 1 割ほど速く出ます。乱流の細かい渦も再現しません。両端の区間は流れを整えるためのもので、削れません。</p>
 
@@ -202,14 +214,17 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
       <thead><tr><th>試験</th><th class="n">この計算</th><th class="n">基準</th></tr></thead>
       <tbody>
         <tr><td>土砂の運搬: 一様な流れの中で山形の濃度分布を 2000 ステップ流す</td><td class="n">重心のずれ 0.000 格子<br>拡散係数 0.0194</td><td class="n">理論 0<br>設定 0.0200</td></tr>
-        <tr><td>土砂の収支: 侵食した量 = 運搬中 + 流出</td><td class="n">誤差 10<sup>−6</sup>% 未満</td><td class="n">0</td></tr>
+        <tr><td>堆積: 限界より遅い一様な流れで、上流から入れた土砂の濃度が下流へ指数的に減る割合(沈降速度・流速・掃流の速さを変えた 4 通り)</td><td class="n">理論との差<br>0.3% 以内</td><td class="n">移流・拡散・沈降の<br>釣り合いの解</td></tr>
+        <tr><td>土砂の収支: 侵食した量 + 上流から入った量 = 運搬中 + 堆積 + 流出(6 つの地形、最長 60,000 ステップ)</td><td class="n">誤差 10<sup>−5</sup>% 未満</td><td class="n">0</td></tr>
         <tr><td>川底の摩擦: 中心線での圧力勾配・加速・摩擦の釣り合い</td><td class="n">残差 0.5% 以内</td><td class="n">0</td></tr>
-        <tr><td>限界: 流入の流速を限界流速の 0.55 倍以下にした蛇行</td><td class="n">侵食 0</td><td class="n">0</td></tr>
-        <tr><td>蛇行で削れた量のうち、カーブの外側の割合(補正あり)</td><td class="n">82%</td><td class="n">外側が削れる</td></tr>
-        <tr><td>同じ、補正なし</td><td class="n">14%</td><td class="n">—</td></tr>
+        <tr><td>限界: 流入の流速を限界流速の 0.55 倍以下にした蛇行(上流からの土砂なし)</td><td class="n">侵食 0</td><td class="n">0</td></tr>
+        <tr><td>蛇行で削れた量のうち、カーブの外側の割合(補正あり)</td><td class="n">79%</td><td class="n">外側が削れる</td></tr>
+        <tr><td>同じ、補正なし</td><td class="n">18%</td><td class="n">—</td></tr>
+        <tr><td>蛇行で堆積した量のうち、カーブの内側の割合(補正あり)</td><td class="n">95%</td><td class="n">内側にたまる</td></tr>
+        <tr><td>同じ、補正なし</td><td class="n">5%</td><td class="n">—</td></tr>
       </tbody>
     </table></div>
-    <p class="note">拡散係数が設定より 3% 小さいのは、この計算法で知られている誤差(流速の2乗に比例)どおりです。限界流速や沈降速度の式は、Python で別に計算した値と 15 桁まで一致することを確かめています。蛇行の割合は、流入の流速を限界流速と同じにして 16,000 ステップ計算した結果です。</p>
+    <p class="note">拡散係数が設定より 3% 小さいのは、この計算法で知られている誤差(流速の2乗に比例)どおりです。限界流速や沈降速度の式は、Python で別に計算した値と 15 桁まで一致することを確かめています。蛇行の割合は、流入の流速を限界流速と同じにし、上流からの土砂をなしにして 16,000 ステップ計算した結果です。流れの計算に手を入れたので、「川の流れシミュレーター」の検証(管の中の流れ、理論との差 0.07%)が変わらないことも確かめ直しています。</p>
   </div>
 </section>
 <script src="erosion.js"></script>

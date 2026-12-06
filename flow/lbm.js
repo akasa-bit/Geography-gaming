@@ -37,6 +37,8 @@
     this.headK = 8;
     // 川底の摩擦 −(Cf/h)|u|u (水深で平均した流れの式の摩擦項)。値は Cf/h を格子単位で。0 で無効
     this.fric = 0;
+    // 場所ごとの摩擦(浅瀬ほど大きい)。Float32Array を入れると fric の代わりに使う
+    this.fricMap = null;
     this.Uin = this.U;
     for (var x = 0; x < nx; x++) { this.solid[x] = 1; this.solid[(ny - 1) * nx + x] = 1; }
     this.resetFlow();
@@ -78,7 +80,7 @@
     var f = this.f, g = this.g, solid = this.solid, R = this.rho, UX = this.ux, UY = this.uy;
     var post = this.post;
     var U = this.Uin, tau0 = 3 * this.nu + 0.5, C = 18 * Math.SQRT2 * this.cs * this.cs;
-    var x, y, i, j, s, q, umax2 = this.umax * this.umax, fric = this.fric;
+    var x, y, i, j, s, q, umax2 = this.umax * this.umax, fric = this.fric, fmap = this.fricMap;
     var sp = this.sponge, sig = this.sig;
     for (x = 0; x < nx; x++) {
       var dIn = sp.inL > 0 ? (sp.inL - x) / sp.inL : 0, dOut = sp.outL > 0 ? (x - (nx - 1 - sp.outL)) / sp.outL : 0;
@@ -115,6 +117,7 @@
         var ux = (f1 - f3 + f5 - f6 - f7 + f8) / rho;
         var uy = (f2 - f4 + f5 + f6 - f7 - f8) / rho;
         var u2 = ux * ux + uy * uy;
+        if (fmap) fric = fmap[i];
         if (fric > 0) { // 摩擦で半ステップ分だけ減速した速度を、その場の流速とする
           var fr = 1 / (1 + 0.5 * fric * Math.sqrt(u2));
           ux *= fr; uy *= fr; u2 *= fr * fr;

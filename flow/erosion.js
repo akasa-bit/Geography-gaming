@@ -15,7 +15,7 @@
   sim.fric = CELL / (DEPTH * Math.pow(Sediment.grain(0.008, DEPTH).Cz, 2));
   const M = new Sediment.Morph(sim);
 
-  const st = { tool: 3, brush: 4, view: 'mix', parts: true, paused: false, preset: 'meander', U: 1.5, d: 8, k: 1 };
+  const st = { tool: 3, brush: 4, view: 'mix', parts: true, paused: false, preset: 'meander', U: 1.5, d: 8, k: 1, sup: 0.1 };
   const undo = [];
   let G = Sediment.grain(st.d / 1000, DEPTH);
 
@@ -39,7 +39,7 @@
   // 流速/限界流速 0〜2(1 で色が変わる)
   const SHEAR = ramp([[0, hex('#000000')], [0.3, hex('#0b2247')], [0.495, hex('#2a5fa8')], [0.505, hex('#c2410c')],
     [0.7, hex('#ff8a1f')], [0.88, hex('#ffd76a')], [1, hex('#fffbe6')]]);
-  const SED = hex('#f2b84b'), HOT = hex('#ff6a1a');
+  const SED = hex('#f2b84b'), HOT = hex('#ff6a1a'), BAR = hex('#e4d9bd'), GAIN = hex('#35d6a4');
 
   const tex = new Float32Array(n);
   let seed = 20261206;
@@ -113,8 +113,8 @@
   // ---- 描画 ----
   let maxLocal = 0; // 水路の中の最大流速 / U₀
   const render = () => {
-    const U = sim.U, s = sim.solid, ux = sim.ux, uy = sim.uy, c = M.c, ex = M.ex, m = M.m, o = M.orig;
-    const view = st.view, kS = 255 / (2.5 * U), kR = 255 / 2 * M.ratio / U, cref = 1 / (CREF * M.K);
+    const U = sim.U, s = sim.solid, ux = sim.ux, uy = sim.uy, c = M.c, ex = M.ex, m = M.m, o = M.orig, dep = M.dep, al = M.alpha;
+    const view = st.view, kS = 255 / (2.5 * U), kR = 255 / 2 * M.ratio / M.uRef(), cref = 1 / (CREF * M.K);
     let top = 0;
     for (let y = 0; y < NY; y++) {
       const row = (NY - 1 - y) * NX;
@@ -137,11 +137,17 @@
             r = SHEAR[k * 3]; g = SHEAR[k * 3 + 1]; b = SHEAR[k * 3 + 2];
           } else if (view === 'change') {
             if (o[i] === 3) { r = 255; g = 106; b = 26; } else { r = 5; g = 16; b = 38; }
+            const a = dep[i];
+            if (a > 0.02) { r += (GAIN[0] - r) * a; g += (GAIN[1] - g) * a; b += (GAIN[2] - b) * a; }
           } else {
             let k = sp * kS; k = k > 255 ? 255 : k | 0;
             r = SPEED[k * 3]; g = SPEED[k * 3 + 1]; b = SPEED[k * 3 + 2];
-            let a = c[i] * cref;
-            if (a > 0) { a = a > 1 ? 0.85 : 0.85 * Math.pow(a, 0.7); r += (SED[0] - r) * a; g += (SED[1] - g) * a; b += (SED[2] - b) * a; }
+            // 運ばれている土砂: 濃度 × 土砂の速さの割合(= 運ばれる量)。川底をゆっくり転がる礫は濃くたまるが、運ばれる量は同じ
+            let a = c[i] * al[i] * cref;
+            if (a > 0) { a = a > 1 ? 0.85 : 0.85 * Math.pow(a, 0.8); r += (SED[0] - r) * a; g += (SED[1] - g) * a; b += (SED[2] - b) * a; }
+            // 堆積: たまるほど砂の色に近づき、水深いっぱいで州になる
+            a = dep[i];
+            if (a > 0.02) { a = a > 0.97 ? 1 : 0.15 + 0.8 * a; r += (BAR[0] * t - r) * a; g += (BAR[1] * t - g) * a; b += (BAR[2] * t - b) * a; }
           }
         }
         px[q] = r; px[q + 1] = g; px[q + 2] = b; px[q + 3] = 255;
@@ -183,16 +189,17 @@
   const dOf = (v) => 0.1 * Math.pow(1000, v / 100);      // スライダー 0〜100 → 0.1〜100 mm
   const fmtD = (d) => (d < 1 ? d.toFixed(2) : d < 10 ? d.toFixed(1) : d.toFixed(0)) + ' mm';
   const MODES = {
-    rest: ['動かない', '流速が限界より遅い'],
+    rest: ['沈んで止まる', '流速が限界より遅い'],
+    carry: ['運搬だけ', '岸は削れないが、浮いた砂は沈まない'],
     bed: ['掃流', '川底を転がる・跳ねる'],
     mixed: ['掃流と浮遊', '底を跳ねつつ、一部は水中に浮く'],
     susp: ['浮遊', '水中に浮いたまま運ばれる'],
   };
   const applyPhysics = () => {
     G = Sediment.grain(st.d / 1000, DEPTH);
-    M.ratio = st.U / G.uC;
-    M.F2 = st.U * st.U / (9.81 * DEPTH);
+    M.setGrain(G, st.U, CELL, DEPTH);
     M.K = K0 * st.k;
+    M.cin = st.sup * CREF * M.K;   // 上流から入る土砂。表示の「運ばれる土砂」と同じ単位
     $('uc').textContent = G.uC.toFixed(2) + ' m/s';
     $('uc-l').textContent = `粒径 ${fmtD(st.d)}(${className(st.d)})が動き出す流速`;
     const md = Sediment.mode(G, st.U), [name, how] = MODES[md.key];
@@ -203,13 +210,13 @@
 
   // ---- 収支 ----
   const showStats = () => {
-    const e = M.eroded, tr = M.inTransit(), out = M.exported + M.removed;
-    $('area').textContent = Math.round(e * CELL * CELL).toLocaleString('ja-JP') + ' m²';
+    const e = M.eroded, tr = M.inTransit(), out = M.exported + M.removed, dp = M.depStock(), all = e + M.supplied;
+    $('area').textContent = Math.round(e * CELL * CELL * DEPTH).toLocaleString('ja-JP') + ' m³';
     $('area-l').textContent = sim.time <= M.warm ? '流れが整うのを待っています' : M.maxRatio > 1 ? `侵食中: 岸近くの流速は最大で限界の ${M.maxRatio.toFixed(2)} 倍` : `侵食なし: 岸近くの流速は最大でも限界の ${M.maxRatio.toFixed(2)} 倍`;
-    if (e > 0.5) {
-      $('fate').textContent = '流出 ' + Math.round(100 * out / e) + '%';
-      $('fate-l').textContent = `運搬中 ${Math.round(100 * tr / e)}% · 収支の誤差 ${(Math.abs(tr + out - e) / e * 100).toFixed(4)}%`;
-    } else { $('fate').textContent = '—'; $('fate-l').textContent = 'まだ削られていません'; }
+    $('dep').textContent = Math.round(dp * CELL * CELL * DEPTH).toLocaleString('ja-JP') + ' m³';
+    if (all > 0.5) {
+      $('dep-l').textContent = `川に入った土砂の ${Math.round(100 * dp / all)}%。流出 ${Math.round(100 * out / all)}%、運搬中 ${Math.round(100 * tr / all)}%(収支の誤差 ${(Math.abs(tr + out + dp - all) / all * 100).toFixed(4)}%)`;
+    } else $('dep-l').textContent = 'まだ土砂がありません';
   };
 
   // ---- 流速と粒径の図 ----
@@ -226,16 +233,18 @@
     const upper = (g) => Math.max(g.uC, g.uSusp);
     const x0 = X(0.1), x1 = X(100), yb = Y(0.1), yt = Y(10);
     let s = '';
-    s += `<path d="${line((g) => g.uC)}L${x1},${yb}L${x0},${yb}Z" fill="#0d1218"/>`;
+    s += `<path d="${line((g) => g.uC)}L${x1},${yb}L${x0},${yb}Z" fill="#0f3a48"/>`;
+    s += `<path d="${line((g) => g.uD)}L${x1},${yb}L${x0},${yb}Z" fill="#2a2618"/>`;
     s += `<path d="${line((g) => g.uC)}L${ds.slice().reverse().map((d, k) => `${X(d).toFixed(1)},${Y(cl(upper(gs[60 - k]))).toFixed(1)}`).join('L')}Z" fill="#4a3312"/>`;
     s += `<path d="${line(upper)}L${x1},${yt}L${x0},${yt}Z" fill="#0f3a48"/>`;
     for (const d of [0.1, 1, 10, 100]) s += `<line x1="${X(d)}" x2="${X(d)}" y1="${yt}" y2="${yb}" stroke="#ffffff14"/><text x="${X(d)}" y="${yb + 16}" text-anchor="${d === 0.1 ? 'start' : d === 100 ? 'end' : 'middle'}">${d}</text>`;
     for (const u of [0.1, 1, 10]) s += `<line x1="${x0}" x2="${x1}" y1="${Y(u)}" y2="${Y(u)}" stroke="#ffffff14"/><text x="${x0 - 6}" y="${Y(u) + 4}" text-anchor="end">${u}</text>`;
+    s += `<path d="${line((g) => g.uD)}" fill="none" stroke="#e4d9bd" stroke-width="1.5" stroke-dasharray="4 3"/>`;
     s += `<path d="${line((g) => g.uC)}" fill="none" stroke="#ff8a1f" stroke-width="2"/>`;
     s += `<path d="${line(upper)}" fill="none" stroke="#3fcdec" stroke-width="2"/>`;
-    s += `<text x="${x1 - 8}" y="${yb - 10}" text-anchor="end" class="z">動かない</text>`;
-    s += `<text x="${X(30)}" y="${Y(4.2)}" text-anchor="middle" class="z">掃流</text>`;
-    s += `<text x="${x0 + 8}" y="${yt + 20}" class="z">浮遊</text>`;
+    s += `<text x="${x1 - 8}" y="${yb - 10}" text-anchor="end" class="z">堆積(沈んで止まる)</text>`;
+    s += `<text x="${X(30)}" y="${Y(4.2)}" text-anchor="middle" class="z">侵食と運搬(掃流)</text>`;
+    s += `<text x="${x0 + 8}" y="${yt + 20}" class="z">侵食と運搬(浮遊)</text>`;
     s += `<text x="${(x0 + x1) / 2}" y="${Hc - 4}" text-anchor="middle">粒径 [mm]</text>`;
     s += `<text transform="translate(12,${(yt + yb) / 2}) rotate(-90)" text-anchor="middle">流速 [m/s]</text>`;
     // いまの条件: 点 = 流入の流速、縦線 = 水路の中の流速の幅
@@ -249,13 +258,17 @@
   roChart.observe(chart);
 
   // ---- 地形 ----
-  const snap = () => ({ solid: sim.solid.slice(), m: M.m.slice(), orig: M.orig.slice() });
+  const snap = () => ({ solid: sim.solid.slice(), m: M.m.slice(), orig: M.orig.slice(), dep: M.dep.slice() });
   const pushUndo = () => { undo.push(snap()); if (undo.length > 20) undo.shift(); };
   const restore = (sn) => {
     for (let i = 0; i < n; i++) {
       if (sim.solid[i] !== sn.solid[i]) M.paint(i, sn.solid[i]);
       M.m[i] = sn.m[i]; M.orig[i] = sn.orig[i]; M.ex[i] = 0;
     }
+    // たまっていた土砂も元に戻す。増減した分は収支の「取り除いた量」に入れる
+    const before = M.depStock();
+    M.dep.set(sn.dep); M.refresh();
+    M.removed += before - M.depStock();
     traceBank();
   };
   const loadPreset = (name, keepUndo) => {
@@ -302,8 +315,10 @@
     const i = y * NX + x, sv = sim.solid[i];
     if (sv === 3) { $('probe').textContent = `土(残り ${Math.round(M.m[i] * 100)}%, 削れにくさ ${M.hard[i].toFixed(2)})` + (M.ex[i] > 0 ? ` 侵食中: 掃流力は限界の ${(M.ex[i] + 1).toFixed(2)} 倍` : ''); return; }
     if (sv) { $('probe').textContent = sv === 2 ? '岩(削れない)' : '外枠'; return; }
-    const sp = Math.hypot(sim.ux[i], sim.uy[i]) / sim.U * st.U;
-    $('probe').textContent = `流速 ${sp.toFixed(2)} m/s(限界の ${(sp / G.uC).toFixed(2)} 倍)  土砂濃度 ${Math.max(0, M.c[i] / (CREF * M.K)).toFixed(2)}`;
+    // 浅瀬の上の実際の流速 = 流れの計算の流速 ÷ 残りの水深の割合
+    const sp = Math.hypot(sim.ux[i], sim.uy[i]) / Math.max(1 - M.dep[i], M.emin) / M.uRef() * st.U;
+    $('probe').textContent = `流速 ${sp.toFixed(2)} m/s(限界の ${(sp / G.uC).toFixed(2)} 倍)  運ばれる土砂 ${Math.max(0, M.c[i] * M.alpha[i] / (CREF * M.K)).toFixed(2)}` +
+      (M.dep[i] > 0.005 ? `  堆積 ${(M.dep[i] * DEPTH).toFixed(2)} m` + (M.dep[i] > 0.97 ? '(水面まで積もった州)' : `(水深の ${Math.round(M.dep[i] * 100)}%)`) : '');
   };
   cv.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -334,9 +349,9 @@
   };
   seg('tool', 'tool', null, true);
   const LEG = {
-    mix: ['流速(青)と土砂の濃さ(黄)。橙は削られている岸', 'mix', ['遅い', '', '速い', '', '土砂']],
+    mix: ['流速(青)と運ばれる土砂(黄)。橙は削られている岸、白っぽい砂色は堆積', 'mix', ['遅い', '', '速い', '', '土砂']],
     shear: ['流速 ÷ 限界流速(1 を超えた所で土砂が動く)', 'shear', ['0', '0.5', '1', '1.5', '2']],
-    change: ['橙: 削られてなくなった所。点線は最初の岸', 'change', ['', '', '', '', '']],
+    change: ['橙: 削られた所  緑: 堆積した所(濃いほど厚い)。点線は最初の岸', 'change', ['侵食', '', '', '', '堆積']],
   };
   const legend = () => {
     const [t, cls, ticks] = LEG[st.view];
@@ -349,15 +364,17 @@
   $('undo').addEventListener('click', () => { if (undo.length) restore(undo.pop()); });
   $('brush').addEventListener('input', (e) => { st.brush = +e.target.value; $('brush-v').textContent = st.brush * 2 * CELL + ' m'; });
   const readSliders = () => {
-    st.U = +$('u').value / 10; st.d = dOf(+$('d').value); st.k = Math.pow(2, +$('k').value / 2);
+    st.U = +$('u').value / 10; st.d = dOf(+$('d').value); st.k = Math.pow(2, +$('k').value / 2); st.sup = +$('s').value / 20;
+    $('s-v').textContent = st.sup ? st.sup.toFixed(2) : 'なし';
     $('u-v').textContent = st.U.toFixed(1) + ' m/s';
     $('d-v').textContent = `${fmtD(st.d)}(${className(st.d)})`;
     $('k-v').textContent = '×' + (st.k < 1 ? st.k.toFixed(2) : st.k.toFixed(1));
     applyPhysics();
   };
-  ['u', 'd', 'k'].forEach((id) => $(id).addEventListener('input', readSliders));
+  ['u', 'd', 'k', 's'].forEach((id) => $(id).addEventListener('input', readSliders));
   $('parts').addEventListener('change', (e) => { st.parts = e.target.checked; });
   $('helical').addEventListener('change', (e) => { M.helical = e.target.checked; });
+  $('depo').addEventListener('change', (e) => { M.deposit = e.target.checked; });
   const setPause = (p) => { st.paused = p; $('pause').textContent = p ? '再開' : '一時停止'; $('pause').setAttribute('aria-pressed', p); };
   $('pause').addEventListener('click', () => setPause(!st.paused));
   $('rewind').addEventListener('click', rewind);
@@ -367,7 +384,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key === 'z' && undo.length) { e.preventDefault(); restore(undo.pop()); }
   });
 
-  window.claude?.hot?.snapshot?.(() => ({ preset: st.preset, u: $('u').value, d: $('d').value, k: $('k').value, view: st.view, helical: M.helical }));
+  window.claude?.hot?.snapshot?.(() => ({ preset: st.preset, u: $('u').value, d: $('d').value, k: $('k').value, s: $('s').value, view: st.view, helical: M.helical, deposit: M.deposit }));
 
   // ---- ループ ----
   let msPerStep = 4, tLast = performance.now(), stepsWin = 0, statT = 0, chartT = 0;
@@ -404,7 +421,9 @@
       $('u').value = data.u; $('d').value = data.d; $('k').value = data.k;
       st.view = data.view || 'mix';
       $('view').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === st.view));
+      if (data.s !== undefined) $('s').value = data.s;
       if (data.helical === false) { M.helical = false; $('helical').checked = false; }
+      if (data.deposit === false) { M.deposit = false; $('depo').checked = false; }
     }
     loadPreset((data && data.preset) || 'meander', true);
     readSliders();
