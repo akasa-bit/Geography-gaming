@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>川の流れシミュレーター</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE 実験室の道具: 静かで正確、数字は読みやすく
+   IDEA 水理実験の水路(フルーム)を真上から見た画面。上流から下流へ水が流れ、置いた石の後ろに渦が並ぶ
+   PICTURE 水路そのもの。流速の色の場と流跡粒子が画面幅いっぱいに動く
+   COLOUR 黒の地、水の青〜シアン〜白(流速)、岩の灰色、岸の焦げ茶。強調は水色1色
+   TYPE Zen Kaku Gothic New(本文と見出し)+ Inter(数値)
+   LAYOUT 見出しと計測値を1段 → 水路(全幅)→ 操作パネル4区画 → 計算の中身と検証。600px以下は縦積み */
+:root{color-scheme:dark;--bg:#000;--panel:#0a0c0f;--line:#1c2128;--ink:#e7edf3;--mute:#8d99a8;--acc:#3fcdec;--accdim:#0f3a48}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+.band{padding-inline:max(4vw,16px);max-width:1320px;margin-inline:auto}
+.num{font-family:Inter,"Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:end;padding-block:28px 18px}
+h1{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
+header p{margin:0;color:var(--mute);max-width:40em}
+.stats{display:grid;grid-template-columns:repeat(4,auto);gap:4px 28px;margin:0}
+.stats div{display:grid;gap:2px}
+.stats dt{font-size:13px;color:var(--mute)}
+.stats dd{margin:0;font:700 30px/1.1 Inter,sans-serif;font-variant-numeric:tabular-nums}
+.stats dd.re{color:var(--acc)}
+.stats small{font-size:13px;color:var(--mute);white-space:nowrap}
+.axis{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:end;font-size:14px;color:var(--mute);margin-bottom:8px}
+.legend{display:grid;gap:4px;max-width:420px;width:100%;justify-self:center}
+.legend .t{font-size:13px;text-align:center;color:var(--ink)}
+.bar{height:10px;border-radius:2px}
+.bar.speed{background:linear-gradient(90deg,#000,#061530 16%,#0c3f93 36%,#1879db 55%,#2cbde8 72%,#95eaf3 87%,#f6fffe);outline:1px solid var(--line)}
+.bar.vort,.bar.press{background:linear-gradient(90deg,#9fd8ff,#2f7bff 20%,#0a1a3d 42%,#000 50%,#3d120a 58%,#ff5a3c 80%,#ffd2c4)}
+.ticks{display:flex;justify-content:space-between;font:13px Inter,sans-serif;color:var(--mute)}
+.tank{position:relative;width:100%;border-block:1px solid #3a332b;background:#000}
+.tank canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.probe{min-height:1.6em;margin:8px 0 0;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.perf{float:right;margin-left:12px}
+.ctrl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding-block:18px 36px}
+fieldset{margin:0;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:12px 14px 14px;display:grid;gap:12px;align-content:start}
+legend.h{font-size:14px;font-weight:700;padding:0 6px;color:var(--ink)}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{flex:1;border:0;border-radius:0}
+.seg button+button{border-left:1px solid var(--line)}
+button{font:inherit;font-size:15px;color:var(--ink);background:#12161b;border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 12px;cursor:pointer}
+button:hover{background:#192028}
+button[aria-pressed=true]{background:var(--accdim);color:#dff8ff;box-shadow:inset 0 -2px 0 var(--acc)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row button{flex:1 1 auto}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+label.r{display:grid;gap:2px;font-size:14px}
+label.r span{display:flex;justify-content:space-between;gap:8px}
+label.r b{font:500 14px Inter,sans-serif;color:var(--acc);white-space:nowrap}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:32px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:#232a33;border-radius:2px}
+input[type=range]::-moz-range-track{height:4px;background:#232a33;border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--acc);margin-top:-7px;border:2px solid #000}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--acc);border:2px solid #000}
+label.ck{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+label.ck input{width:20px;height:20px;accent-color:var(--acc)}
+.hint{font-size:13px;color:var(--mute);margin:0}
+.about{border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:40px;padding-block:40px 56px}
+.about h2{font-size:22px;line-height:1.2;margin:0 0 12px}
+.about h3{font-size:16px;margin:22px 0 6px}
+.about p{margin:0 0 10px;color:#c9d3dd;max-width:42em}
+.eq{font:15px/1.7 Inter,"Zen Kaku Gothic New",serif;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin:8px 0 12px;overflow-x:auto;white-space:nowrap}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500}
+td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+@media(max-width:1000px){.ctrl{grid-template-columns:repeat(2,minmax(0,1fr))}.about{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){header{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 12px}.stats dd{font-size:24px}.stats small{white-space:normal}}
+@media(max-width:600px){.ctrl{grid-template-columns:minmax(0,1fr)}.axis{grid-template-columns:minmax(0,1fr);gap:6px}.axis>span{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.perf{float:none;display:block;margin:0}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+<script src="lbm.js"></script>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>川の流れシミュレーター</h1>
+    <p>格子ボルツマン法でナビエ–ストークス方程式を解く、真上から見た2次元の水路です。水路の上をドラッグすると障害物を置けて、流れがその場で変わります。</p>
+  </div>
+  <dl class="stats">
+    <div><dt>レイノルズ数 Re</dt><dd class="re" id="re">—</dd><small id="re-l"></small></div>
+    <div><dt>抗力係数 C<sub>D</sub></dt><dd id="cd">—</dd><small id="cd-l"></small></div>
+    <div><dt>ストローハル数 St</dt><dd id="st">—</dd><small id="st-l"></small></div>
+    <div><dt>マッハ数 Ma</dt><dd id="ma">—</dd><small>0.3 未満で非圧縮とみなせる</small></div>
+  </dl>
+</header>
+
+<main class="band">
+  <div class="axis">
+    <span>上流(流入)→</span>
+    <div class="legend">
+      <div class="t" id="leg-t">流速 |u| / U₀</div>
+      <div class="bar speed" id="leg-bar"></div>
+      <div class="ticks" id="leg-k"></div>
+    </div>
+    <span>→ 下流(流出)</span>
+  </div>
+  <div class="tank" id="tank"><canvas id="sim" aria-label="水路の流れ。ドラッグで障害物を置く"></canvas></div>
+  <p class="probe"><span class="perf num" id="perf"></span><span id="probe">水路の上にポインタを置くと、その地点の流速・向き・圧力を表示します。</span></p>
+
+  <div class="ctrl">
+    <fieldset>
+      <legend class="h">障害物を描く</legend>
+      <div class="seg" id="tool">
+        <button data-v="add" aria-pressed="true">置く</button>
+        <button data-v="erase" aria-pressed="false">消す</button>
+      </div>
+      <label class="r"><span>筆の太さ <b id="brush-v">8 格子</b></span><input type="range" id="brush" min="1" max="12" value="4"></label>
+      <div class="row"><button id="undo">取り消し</button><button id="clear">障害物を全部消す</button></div>
+    </fieldset>
+    <fieldset>
+      <legend class="h">地形を選ぶ</legend>
+      <div class="grid3" id="presets">
+        <button data-p="piers">橋脚</button>
+        <button data-p="cylinder">円柱</button>
+        <button data-p="bar">中州</button>
+        <button data-p="groyne">水制</button>
+        <button data-p="meander">蛇行</button>
+        <button data-p="rocks">岩場</button>
+      </div>
+      <p class="hint">水制は岸から突き出した構造物で、その間に流れのよどみをつくります。</p>
+    </fieldset>
+    <fieldset>
+      <legend class="h">流れの条件</legend>
+      <label class="r"><span>流入速度 U₀(格子単位)<b id="u-v" class="num">0.100</b></span><input type="range" id="u" min="30" max="150" value="100"></label>
+      <label class="r"><span>動粘性係数 ν(格子単位)<b id="nu-v" class="num">0.0200</b></span><input type="range" id="nu" min="0" max="100" value="50"></label>
+      <label class="r"><span>時間の速さ <b id="spf-v">8 段/コマ</b></span><input type="range" id="spf" min="1" max="20" value="8"></label>
+    </fieldset>
+    <fieldset>
+      <legend class="h">表示</legend>
+      <div class="seg" id="view">
+        <button data-v="speed" aria-pressed="true">流速</button>
+        <button data-v="vort" aria-pressed="false">渦度</button>
+        <button data-v="press" aria-pressed="false">圧力</button>
+      </div>
+      <label class="ck"><input type="checkbox" id="parts" checked>流跡粒子を流す</label>
+      <div class="row"><button id="pause" aria-pressed="false">一時停止</button><button id="reset">流れをリセット</button></div>
+    </fieldset>
+  </div>
+</main>
+
+<section class="band about">
+  <div>
+    <h2>計算の中身</h2>
+    <p>解いているのは、水のような粘りのある非圧縮流体の運動方程式(ナビエ–ストークス方程式)です。</p>
+    <div class="eq">∂<b>u</b>/∂t + (<b>u</b>·∇)<b>u</b> = −∇p/ρ + ν∇²<b>u</b>,&nbsp;&nbsp;∇·<b>u</b> = 0</div>
+    <h3>格子ボルツマン法(D2Q9)</h3>
+    <p>水路を正方形の格子に区切り、各点に「9方向へ動く水の粒子の分布」f<sub>i</sub> を持たせます。毎ステップ、分布を平衡状態へ近づける衝突と、隣の格子点への移動を繰り返します。</p>
+    <div class="eq">f<sub>i</sub>(<b>x</b>+<b>c</b><sub>i</sub>, t+1) = f<sub>i</sub> − (f<sub>i</sub> − f<sub>i</sub><sup>eq</sup>) / τ,&nbsp;&nbsp;ν = (τ − ½) / 3</div>
+    <p>チャップマン–エンスコッグ展開により、この規則は誤差 O(Ma²) でナビエ–ストークス方程式に一致します。速度の大きい所では格子より小さな渦の効果を Smagorinsky モデル(C<sub>s</sub> = 0.1)で粘性として足しています。</p>
+    <h3>境界と計測</h3>
+    <p>上流端は一様な流入(速度一定)、下流端は圧力一定で速度の勾配ゼロの流出、岸と障害物は跳ね返し(壁で速度ゼロ)です。障害物が受ける力は運動量交換法で毎ステップ集計し、流れ方向の力から抗力係数 C<sub>D</sub>、横向きの力が振れる周期 T から St = L / (U₀T) を出しています。</p>
+    <h3>本物の川との関係(相似則)</h3>
+    <p>流れの形はレイノルズ数 Re = U₀L/ν だけで決まります。幅 1 m の橋脚に 1 m/s の水が当たると Re は約 100 万、幅 20 m の川全体では約 2000 万です。画面の流れは表示された Re の流れで、本物の川の乱れの細かさまでは再現しません。粘性を下げると Re が上がり、渦の列(カルマン渦列)が乱れていく様子は確かめられます。</p>
+  </div>
+  <div>
+    <h2>検証: 既知の答えと比べる</h2>
+    <p>同じソルバーを画面とは別に長時間回し、理論解・実験値と比べた結果です。</p>
+    <div class="scroll"><table id="val">
+      <thead><tr><th>試験</th><th>条件</th><th class="n">このソルバー</th><th class="n">基準値</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="note" id="val-note"></p>
+  </div>
+</section>
+<script src="app.js"></script>
+</body>
+</html>
