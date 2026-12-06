@@ -35,6 +35,8 @@
     // 上流の圧力(水位)の上限。上流の密度が 1 + max(3·K·½U², 0.08) を超えたら流入量 Uin を減らす(背水)。
     // K = 8 は、ベルヌーイの式ですき間の流速が約 4U になる圧力(実際は速度の上限 0.3 と損失で頭打ち)
     this.headK = 8;
+    // 川底の摩擦 −(Cf/h)|u|u (水深で平均した流れの式の摩擦項)。値は Cf/h を格子単位で。0 で無効
+    this.fric = 0;
     this.Uin = this.U;
     for (var x = 0; x < nx; x++) { this.solid[x] = 1; this.solid[(ny - 1) * nx + x] = 1; }
     this.resetFlow();
@@ -76,7 +78,7 @@
     var f = this.f, g = this.g, solid = this.solid, R = this.rho, UX = this.ux, UY = this.uy;
     var post = this.post;
     var U = this.Uin, tau0 = 3 * this.nu + 0.5, C = 18 * Math.SQRT2 * this.cs * this.cs;
-    var x, y, i, j, s, q, umax2 = this.umax * this.umax;
+    var x, y, i, j, s, q, umax2 = this.umax * this.umax, fric = this.fric;
     var sp = this.sponge, sig = this.sig;
     for (x = 0; x < nx; x++) {
       var dIn = sp.inL > 0 ? (sp.inL - x) / sp.inL : 0, dOut = sp.outL > 0 ? (x - (nx - 1 - sp.outL)) / sp.outL : 0;
@@ -113,6 +115,11 @@
         var ux = (f1 - f3 + f5 - f6 - f7 + f8) / rho;
         var uy = (f2 - f4 + f5 + f6 - f7 - f8) / rho;
         var u2 = ux * ux + uy * uy;
+        if (fric > 0) { // 摩擦で半ステップ分だけ減速した速度を、その場の流速とする
+          var fr = 1 / (1 + 0.5 * fric * Math.sqrt(u2));
+          ux *= fr; uy *= fr; u2 *= fr * fr;
+          UX[i] = ux; UY[i] = uy;
+        }
         if (umax2 > 0 && u2 > umax2) { var sc = Math.sqrt(umax2 / u2); ux *= sc; uy *= sc; }
         R[i] = rho; UX[i] = ux; UY[i] = uy;
 
@@ -141,6 +148,16 @@
           tau = 0.5 * (tau0 + Math.sqrt(tau0 * tau0 + C * Q / rho));
         }
         var om = 1 / tau;
+        if (fric > 0) {
+          // 外力を平衡分布の速度のずれとして入れる: u_eq = u + (τ − ½)F/ρ,  F = −fric·|u|u
+          var fe = 1 / (1 + (tau - 0.5) * fric * Math.sqrt(u2));
+          var vx = ux * fe, vy = uy * fe, vq = 1.5 * (vx * vx + vy * vy), v5 = vx + vy, v6 = -vx + vy;
+          e0 = a * (1 - vq);
+          e1 = b * (1 + 3 * vx + 4.5 * vx * vx - vq); e3 = b * (1 - 3 * vx + 4.5 * vx * vx - vq);
+          e2 = b * (1 + 3 * vy + 4.5 * vy * vy - vq); e4 = b * (1 - 3 * vy + 4.5 * vy * vy - vq);
+          e5 = c * (1 + 3 * v5 + 4.5 * v5 * v5 - vq); e7 = c * (1 - 3 * v5 + 4.5 * v5 * v5 - vq);
+          e6 = c * (1 + 3 * v6 + 4.5 * v6 * v6 - vq); e8 = c * (1 - 3 * v6 + 4.5 * v6 * v6 - vq);
+        }
         var p0 = f0 + om * (e0 - f0), p1 = f1 + om * (e1 - f1), p2 = f2 + om * (e2 - f2),
           p3 = f3 + om * (e3 - f3), p4 = f4 + om * (e4 - f4), p5 = f5 + om * (e5 - f5),
           p6 = f6 + om * (e6 - f6), p7 = f7 + om * (e7 - f7), p8 = f8 + om * (e8 - f8);
