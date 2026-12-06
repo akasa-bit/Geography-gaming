@@ -101,6 +101,7 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
 .about ul{margin:0 0 10px;padding-left:1.2em;color:#c9d3dd;max-width:42em}
 .about li{margin-bottom:6px}
 @media(max-width:600px){.prof canvas{height:160px}}
+button:disabled{opacity:.4;cursor:default}
 </style>
 <script src="terrain.js"></script>
 </head>
@@ -108,7 +109,7 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
 <header class="band">
   <div>
     <h1>地形をつくる川</h1>
-    <p>標高のある地形の上を、水が低い方へ流れます。流速は勾配と水深から決まり、速い所では川底が削られ(侵食)、土砂が運ばれ(運搬)、流れがゆるむ所に積もります(堆積)。1格子は 20 m、地図は 4.8 km × 2.7 km です。</p>
+    <p>標高のある地形の上を、水が低い方へ流れます。流速は勾配と水深から決まり、速い所では川底が削られ(侵食)、土砂が運ばれ(運搬)、流れがゆるむ所に積もります(堆積)。1格子は 20 m、地図は 4.8 km × 2.7 km です。立体表示はドラッグで回せます。</p>
   </div>
   <dl class="stats">
     <div><dt>経過時間</dt><dd id="time">—</dd><small id="time-l"></small></div>
@@ -120,15 +121,15 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
 
 <main class="band">
   <div class="axis">
-    <span>白い丸が水源</span>
+    <span id="ax-l">白い丸が水源</span>
     <div class="legend">
       <div class="t" id="leg-t"></div>
       <div class="bar" id="leg-bar" style="outline:1px solid var(--line)"></div>
       <div class="ticks" id="leg-k"></div>
     </div>
-    <span>ドラッグで地形を作る</span>
+    <span id="ax-r">ドラッグで地形を作る</span>
   </div>
-  <div class="tank" id="tank"><canvas id="sim" aria-label="真上から見た地形と川。ドラッグで地面を盛る・掘る"></canvas></div>
+  <div class="tank" id="tank"><canvas id="sim" aria-label="真上から見た地形と川。ドラッグで地面を盛る・掘る"></canvas><canvas id="gl" aria-label="立体で見た地形と川。ドラッグで回転"></canvas></div>
   <p class="probe"><span class="perf num" id="perf"></span><span id="probe"></span></p>
 
   <div class="prof">
@@ -162,19 +163,25 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     </fieldset>
     <fieldset>
       <legend class="h">地形を作る</legend>
-      <div class="grid5" id="tool">
+      <div class="grid3" id="tool">
+        <button data-v="view" aria-pressed="false">視点</button>
         <button data-v="up" aria-pressed="true">盛る</button>
         <button data-v="down" aria-pressed="false">掘る</button>
         <button data-v="rock" aria-pressed="false">岩</button>
         <button data-v="soil" aria-pressed="false">土</button>
         <button data-v="source" aria-pressed="false">水源</button>
       </div>
-      <p class="hint">「岩」はなぞった所を削れない岩に、「土」は削れる土に変えます。「水源」は押した所に水源を置き、水源を押すと取り除きます(6 つまで)。</p>
+      <p class="hint">「視点」は立体表示を回す道具です。「岩」はなぞった所を削れない岩に、「土」は削れる土に変えます。「水源」は押した所に水源を置き、水源を押すと取り除きます(6 つまで)。</p>
       <label class="r"><span>筆の太さ <b id="brush-v">160 m</b></span><input type="range" id="brush" min="2" max="14" value="4"></label>
       <div class="row"><button id="undo">取り消し</button><button id="drain">水を抜く</button></div>
     </fieldset>
     <fieldset>
       <legend class="h">表示と進み方</legend>
+      <div class="seg" id="mode">
+        <button data-v="3d" aria-pressed="true">立体(3D)</button>
+        <button data-v="2d" aria-pressed="false">真上から(2D)</button>
+      </div>
+      <label class="r"><span>高さの強調 <b id="ex-v" class="num"></b></span><input type="range" id="ex" min="1" max="8" value="3"></label>
       <div class="grid3" id="view" style="grid-template-columns:repeat(2,minmax(0,1fr))">
         <button data-v="flow" aria-pressed="true">流れと土砂</button>
         <button data-v="depth" aria-pressed="false">水深</button>
@@ -222,7 +229,7 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     <h2>この計算でわかること、わからないこと</h2>
     <p><b>地形変化は早回しです。</b>どこが削れ、どこに積もるか、勾配・流量・粒径でどう変わるかは式どおりですが、画面の時間と本物の時間の対応は目安です。見出しの「○日分」は、経過時間に早回し倍率を掛けた値です。</p>
     <p><b>土砂の粒径は 1 種類です。</b>本物の川では礫から泥までが混ざっていて、上流に礫、下流に砂や泥と分かれて積もります。ここでは粒径を変えて計算し直すことで見比べてください。粘土のように粒どうしがくっつく土は扱えません。</p>
-    <p><b>真上から見た 2 次元の計算です。</b>水深の方向の流れの違いは入っていません。滝の裏側がえぐれて崩れる様子や、カーブのらせん流で蛇行が育つ様子は出ません(蛇行は「川の侵食・運搬・堆積」のページで扱っています)。</p>
+    <p><b>計算は真上から見た 2 次元です。</b>立体表示は、計算した標高と水面を立体の模型として描いたもので(高さは強調できます)、水深の方向の流れの違いは計算に入っていません。滝の裏側がえぐれて崩れる様子や、カーブのらせん流で蛇行が育つ様子は出ません(蛇行は「川の侵食・運搬・堆積」のページで扱っています)。</p>
     <p><b>20 m より細かい地形は表せません。</b>川幅は 1〜数格子です。運べる量は、まわり 3×3 格子でならした掃流力と流量から決めています。こうしないと、流速が波の速さに近い所(フルード数が 1 前後)で、格子 2 つ分の周期の川底のでこぼこが 1 m 近くまで育つためです。ならした後も 0.2 m ほどのでこぼこは残ります。</p>
     <p><b>岩はまったく削れず、土はどこも同じ削れやすさです。</b>本物の岩も長い時間をかけて削れますが、ここでは扱いません。地図の端の 2 格子も削れない設定で、川の出口の高さを固定しています。</p>
     <p><b>雨は全部、地面を流れます。</b>しみこみや蒸発は入っていません。雨を強くすると、斜面全体が薄い水の膜になって流れます。</p>

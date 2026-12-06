@@ -9,11 +9,12 @@
   const off = document.createElement('canvas'); off.width = NX; off.height = NY;
   const octx = off.getContext('2d'), img = octx.createImageData(NX, NY), px = img.data;
   const lines = document.createElement('canvas'), lctx = lines.getContext('2d');
+  const LC = new Uint8ClampedArray(N * 4), WC = new Uint8ClampedArray(N * 4), HT = new Float32Array(N), HW = new Float32Array(N);   // 立体表示用: 地面と水の色・高さ
 
   const MS = [5, 10, 25, 50, 100, 200, 400];
   const st = { preset: 'sea', Q: 60, d: 0.016, feed: 0.5e-3, M: 100, rain: 0, sea: 0, tool: 'up', brush: 4, view: 'flow',
-    contour: true, parts: true, erode: true, paused: false };
-  let zlo = 0, zhi = 1, cint = 10, linesDirty = true, frame = 0, undo = [], ptr = null, hover = null, simRate = 0;
+    contour: true, parts: true, erode: true, paused: false, mode: '2d' };
+  let zlo = 0, zhi = 1, zmin = 0, cint = 10, linesDirty = true, frame = 0, undo = [], ptr = null, hover = null, simRate = 0;
 
   // ---- 色 ----
   const hex = (s) => [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16)];
@@ -53,12 +54,12 @@
   function range() {
     zlo = 1e9; zhi = -1e9;
     for (let i = 0; i < N; i++) { const v = sim.z[i]; if (v < zlo) zlo = v; if (v > zhi) zhi = v; }
-    if (zlo < -2) zlo = -2;
+    zmin = zlo; if (zlo < -2) zlo = -2;
     const r = zhi - zlo; cint = r > 250 ? 20 : r > 120 ? 10 : r > 50 ? 5 : 2;
   }
 
   // ---- 描画 ----
-  function render() {
+  function shade() {
     const z = sim.z, z0 = sim.z0, zr = sim.zr, h = sim.h, u = sim.u, v = sim.v, c = sim.c, th = sim.th;
     const view = st.view, inv = 1 / (zhi - zlo);
     for (let y = 0; y < NY; y++) {
@@ -81,7 +82,8 @@
           else if (dz > 0.15) { const a = Math.min(0.55, dz * 0.25); r += (BAR[0] - r) * a; g += (BAR[1] - g) * a; b += (BAR[2] - b) * a; } // たまった土砂
         }
         r *= sh; g *= sh; b *= sh;
-        const hi = h[i];
+        const hi = h[i], o = i * 4;
+        LC[o] = r; LC[o + 1] = g; LC[o + 2] = b; LC[o + 3] = 255; HT[i] = z[i];
         if (hi > 0.02) {
           let a = hi < 0.3 ? hi / 0.3 : 1, wr, wg, wb;
           if (view === 'depth') { let q = hi / HMAX; q = q > 1 ? 1 : q; const j = (q * 255 | 0) * 3; wr = DEPTH[j]; wg = DEPTH[j + 1]; wb = DEPTH[j + 2]; }
@@ -95,11 +97,15 @@
             else a *= 0.45;
           }
           a *= 0.93;
+          WC[o] = wr; WC[o + 1] = wg; WC[o + 2] = wb; WC[o + 3] = a * 255; HW[i] = z[i] + hi;
           r += (wr - r) * a; g += (wg - g) * a; b += (wb - b) * a;
-        }
-        const o = i * 4; px[o] = r > 255 ? 255 : r; px[o + 1] = g > 255 ? 255 : g; px[o + 2] = b > 255 ? 255 : b; px[o + 3] = 255;
+        } else { WC[o + 3] = 0; HW[i] = z[i]; }
+        px[o] = r > 255 ? 255 : r; px[o + 1] = g > 255 ? 255 : g; px[o + 2] = b > 255 ? 255 : b; px[o + 3] = 255;
       }
     }
+  }
+  function render() { shade(); if (st.mode === '3d') draw3d(); else draw2d(); }
+  function draw2d() {
     octx.putImageData(img, 0, 0);
     const W = cv.width, H = cv.height;
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -142,6 +148,135 @@
     lctx.lineWidth = Math.max(1, W / 1400);
     lctx.strokeStyle = 'rgba(255,255,255,0.11)'; lctx.stroke(thin);
     lctx.strokeStyle = 'rgba(255,255,255,0.26)'; lctx.stroke(bold);
+  }
+
+  // ---- 立体表示(WebGL2)。色は上の shade() で作ったものをそのまま使い、高さだけ立体にする ----
+  const gcv = $('gl'), GL = gcv.getContext('webgl2', { antialias: true, alpha: false });
+  const cam = { yaw: -0.22, pitch: 0.68, dist: 6300, ex: 3, fov: 0.6, eye: [0, 0, 0], f: [0, 1, 0], r: [1, 0, 0], u: [0, 0, 1] };
+  const G3 = {};
+  const DV = new Float32Array(3 * 24000), DC = new Uint8Array(4 * 24000); let nd = 0;
+  function init3d() {
+    const gl = GL;
+    const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, `#version 300 es
+      in vec2 aXY; in float aH; in vec4 aCol; uniform mat4 uM; uniform vec3 uS; out vec4 vC; out float vH;
+      void main() { vC = aCol; vH = aH; gl_Position = uM * vec4(aXY.x * uS.x, (uS.y - aXY.y) * uS.x, aH * uS.z, 1.0); }`));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+      precision highp float; in vec4 vC; in float vH; uniform vec2 uC; out vec4 o;
+      float line(float f) { float w = fwidth(f); return (1.0 - smoothstep(0.0, 1.4 * w, abs(fract(f + 0.5) - 0.5))) * (1.0 - smoothstep(0.25, 0.6, w)); }
+      void main() { vec3 c = vC.rgb; if (uC.x > 0.0) { float f = vH / uC.x; c = mix(c, vec3(1.0), max(line(f) * 0.13, line(f / 5.0) * 0.3)); } o = vec4(c, vC.a); }`));
+    gl.bindAttribLocation(prog, 0, 'aXY'); gl.bindAttribLocation(prog, 1, 'aH'); gl.bindAttribLocation(prog, 2, 'aCol');
+    gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    G3.prog = prog; G3.uM = gl.getUniformLocation(prog, 'uM'); G3.uS = gl.getUniformLocation(prog, 'uS'); G3.uC = gl.getUniformLocation(prog, 'uC');
+    const xy = new Float32Array(N * 2), idx = new Uint16Array((NX - 1) * (NY - 1) * 6);
+    for (let y = 0, k = 0; y < NY; y++) for (let x = 0; x < NX; x++) { xy[k++] = x; xy[k++] = y; }
+    for (let y = 0, k = 0; y < NY - 1; y++) for (let x = 0; x < NX - 1; x++) { const i = y * NX + x; idx[k++] = i; idx[k++] = i + NX; idx[k++] = i + 1; idx[k++] = i + 1; idx[k++] = i + NX; idx[k++] = i + NX + 1; }
+    const buf = (data, usage, target) => { const b = gl.createBuffer(); gl.bindBuffer(target || gl.ARRAY_BUFFER, b); gl.bufferData(target || gl.ARRAY_BUFFER, data, usage); return b; };
+    const bxy = buf(xy, gl.STATIC_DRAW); G3.n = idx.length;
+    const grid = (hArr, cArr) => {
+      const va = gl.createVertexArray(); gl.bindVertexArray(va);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bxy); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      const bh = buf(hArr, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0);
+      const bc = buf(cArr, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+      buf(idx, gl.STATIC_DRAW, gl.ELEMENT_ARRAY_BUFFER);
+      return { va, bh, bc };
+    };
+    G3.land = grid(HT, LC); G3.water = grid(HW, WC);
+    G3.vd = gl.createVertexArray(); gl.bindVertexArray(G3.vd);
+    G3.bdv = buf(DV, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8);
+    G3.bdc = buf(DC, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+    gl.bindVertexArray(null);
+  }
+  // 視点: 地図の中心のまわりを回る。投影 × 視野変換の行列を返し、向きを cam に残す(筆の位置を求めるのに使う)
+  function camera(asp) {
+    const ex = cam.ex, tx = (NX - 1) * DX / 2, ty = (NY - 1) * DX / 2, tz = (zlo + 0.25 * (zhi - zlo)) * ex;
+    const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch), sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
+    const e = cam.eye = [tx + cam.dist * cp * sy, ty - cam.dist * cp * cy, tz + cam.dist * sp];
+    const f = cam.f = [-cp * sy, cp * cy, -sp], r = cam.r = [cy, sy, 0], u = cam.u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+    const t = 1 / Math.tan(cam.fov / 2), near = 60, far = 40000, a = (far + near) / (near - far), b = 2 * far * near / (near - far);
+    const dot = (p) => p[0] * e[0] + p[1] * e[1] + p[2] * e[2], m = new Float32Array(16);
+    // 視野変換の行(右, 上, −前)に投影を掛けたもの(列優先)
+    const rows = [[r[0], r[1], r[2], -dot(r)], [u[0], u[1], u[2], -dot(u)], [-f[0], -f[1], -f[2], dot(f)]];
+    for (let c = 0; c < 4; c++) { m[c * 4] = t / asp * rows[0][c]; m[c * 4 + 1] = t * rows[1][c]; m[c * 4 + 2] = a * rows[2][c] + (c === 3 ? b : 0); m[c * 4 + 3] = -rows[2][c]; }
+    return m;
+  }
+  const surf = (x, y) => HW[Math.min(NY - 1, Math.max(0, Math.round(y))) * NX + Math.min(NX - 1, Math.max(0, Math.round(x)))];
+  function vert(x, y, hgt, r, g, b, a) { if (nd >= 24000) return; DV[nd * 3] = x; DV[nd * 3 + 1] = y; DV[nd * 3 + 2] = hgt; DC[nd * 4] = r; DC[nd * 4 + 1] = g; DC[nd * 4 + 2] = b; DC[nd * 4 + 3] = a; nd++; }
+  function flush(mode) {
+    const gl = GL; if (!nd) return;
+    gl.bindVertexArray(G3.vd);
+    gl.bindBuffer(gl.ARRAY_BUFFER, G3.bdv); gl.bufferSubData(gl.ARRAY_BUFFER, 0, DV, 0, nd * 3);
+    gl.bindBuffer(gl.ARRAY_BUFFER, G3.bdc); gl.bufferSubData(gl.ARRAY_BUFFER, 0, DC, 0, nd * 4);
+    gl.drawArrays(mode, 0, nd); nd = 0;
+  }
+  // 模型の側面(地面の断面と、端に接している水の断面)
+  function skirt(water) {
+    const base = zmin - 0.08 * (zhi - zmin) - 4;
+    const edge = (i, j, k) => {
+      const xi = i % NX, yi = (i / NX) | 0, xj = j % NX, yj = (j / NX) | 0;
+      if (water) {
+        if (WC[i * 4 + 3] === 0 && WC[j * 4 + 3] === 0) return;
+        const c = WC[i * 4 + 3] ? i * 4 : j * 4, r = WC[c] * 0.8, g = WC[c + 1] * 0.8, b = WC[c + 2] * 0.8;
+        vert(xi, yi, HW[i], r, g, b, 200); vert(xj, yj, HW[j], r, g, b, 200); vert(xj, yj, HT[j], r, g, b, 200);
+        vert(xi, yi, HW[i], r, g, b, 200); vert(xj, yj, HT[j], r, g, b, 200); vert(xi, yi, HT[i], r, g, b, 200);
+      } else {
+        const r = 58 * k, g = 50 * k, b = 40 * k;
+        vert(xi, yi, HT[i], r, g, b, 255); vert(xj, yj, HT[j], r, g, b, 255); vert(xj, yj, base, r * 0.5, g * 0.5, b * 0.5, 255);
+        vert(xi, yi, HT[i], r, g, b, 255); vert(xj, yj, base, r * 0.5, g * 0.5, b * 0.5, 255); vert(xi, yi, base, r * 0.5, g * 0.5, b * 0.5, 255);
+      }
+    };
+    for (let x = 0; x < NX - 1; x++) { edge(x, x + 1, 0.55); edge((NY - 1) * NX + x, (NY - 1) * NX + x + 1, 1); }
+    for (let y = 0; y < NY - 1; y++) { edge(y * NX, (y + 1) * NX, 0.7); edge(y * NX + NX - 1, (y + 1) * NX + NX - 1, 0.85); }
+  }
+  function draw3d() {
+    const gl = GL, W = gcv.width, H = gcv.height;
+    gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.useProgram(G3.prog); gl.uniformMatrix4fv(G3.uM, false, camera(W / H)); gl.uniform3f(G3.uS, DX, NY - 1, cam.ex);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.depthMask(true);
+    const grid = (m, hArr, cArr) => {
+      gl.bindVertexArray(m.va);
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.bh); gl.bufferSubData(gl.ARRAY_BUFFER, 0, hArr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.bc); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cArr);
+      gl.drawElements(gl.TRIANGLES, G3.n, gl.UNSIGNED_SHORT, 0);
+    };
+    gl.uniform2f(G3.uC, st.contour ? cint : 0, 0); grid(G3.land, HT, LC);
+    gl.uniform2f(G3.uC, 0, 0); skirt(false); flush(gl.TRIANGLES);
+    // 水(半透明)
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -2);
+    grid(G3.water, HW, WC); skirt(true); flush(gl.TRIANGLES);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    // 線: 流れの粒、水源、筆
+    const lift = 1.2 / cam.ex + 0.3;
+    if (st.parts) for (let k = 0; k < NP * 5; k += 5) {
+      if (P[k + 4] <= 0) continue;
+      const hgt = surf(P[k], P[k + 1]) + lift;
+      vert(P[k + 2], P[k + 3], hgt, 246, 255, 254, 150); vert(P[k], P[k + 1], hgt, 246, 255, 254, 150);
+    }
+    const ring = (cx, cy, R, a) => { for (let k = 0; k < 40; k++) for (let e = 0; e < 2; e++) { const t = (k + e) / 40 * 6.2832, x = cx + R * Math.cos(t), y = cy + R * Math.sin(t); vert(x, y, surf(x, y) + lift * 2, 255, 255, 255, a); } };
+    for (const s of sim.sources) { const z0 = surf(s.x, s.y); vert(s.x, s.y, z0, 255, 255, 255, 255); vert(s.x, s.y, z0 + 260 / cam.ex, 255, 255, 255, 255); ring(s.x, s.y, 3, 230); }
+    if (hover && st.tool !== 'view') ring(hover.x - 0.5, hover.y - 0.5, st.brush, 150);
+    flush(gl.LINES);
+    gl.depthMask(true); gl.bindVertexArray(null);
+  }
+  // 画面上の点から視線をのばし、地表(水面)と交わる格子を求める
+  function pick(ev) {
+    const b = gcv.getBoundingClientRect(), px_ = ((ev.clientX - b.left) / b.width) * 2 - 1, py = 1 - ((ev.clientY - b.top) / b.height) * 2;
+    const t = Math.tan(cam.fov / 2), a = t * b.width / b.height, e = cam.eye;
+    const d = [0, 1, 2].map((k) => cam.f[k] + cam.r[k] * px_ * a + cam.u[k] * py * t), L = Math.hypot(d[0], d[1], d[2]);
+    for (let s = 200; s < 30000; s += 8) {
+      const X = e[0] + d[0] / L * s, Y = e[1] + d[1] / L * s, Z = e[2] + d[2] / L * s, cx = X / DX, cy = NY - 1 - Y / DX;
+      if (cx < 0 || cy < 0 || cx > NX - 1 || cy > NY - 1) continue;
+      if (Z <= HW[Math.round(cy) * NX + Math.round(cx)] * cam.ex) return { x: cx + 0.5, y: cy + 0.5 };
+    }
+    return null;
+  }
+  function setMode(m) {
+    if (m === '3d' && !G3.prog) m = '2d';
+    st.mode = m; cv.style.display = m === '3d' ? 'none' : ''; gcv.style.display = m === '3d' ? '' : 'none';
+    if (m === '3d' && st.tool !== 'view') st.tool = 'view'; else if (m === '2d' && st.tool === 'view') st.tool = 'up';
+    hover = null; resize(); syncUI();
   }
 
   // ---- 流れに乗る粒(流れの向きを見せるためのもの。計算には関係しない)----
@@ -319,19 +454,44 @@
     linesDirty = true;
   }
   function toCell(ev) { const r = cv.getBoundingClientRect(); return { x: (ev.clientX - r.left) / r.width * NX, y: (ev.clientY - r.top) / r.height * NY }; }
-  cv.addEventListener('pointerdown', (ev) => {
-    cv.setPointerCapture(ev.pointerId); hover = toCell(ev); snapshot();
+  const locate = (ev) => st.mode === '3d' ? pick(ev) : toCell(ev);
+  const pts = new Map(); let orbit = null, pinch = 0;
+  const turn = (dx, dy) => { cam.yaw -= dx * 0.006; cam.pitch = Math.min(1.5, Math.max(0.12, cam.pitch + dy * 0.005)); };
+  function down(ev) {
+    ev.currentTarget.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.clientX, ev.clientY]); ev.preventDefault();
+    // 立体表示では「視点」の道具・右ボタン・2 本指で視点を動かす
+    if (st.mode === '3d' && (st.tool === 'view' || ev.button !== 0 || pts.size > 1)) { ptr = null; orbit = [ev.clientX, ev.clientY]; pinch = 0; return; }
+    const c = locate(ev); hover = c; if (!c) return;
+    snapshot();
     if (st.tool === 'source') {
-      const k = sim.sources.findIndex((s) => Math.hypot(s.x + 0.5 - hover.x, s.y + 0.5 - hover.y) < 4);
+      const k = sim.sources.findIndex((s) => Math.hypot(s.x + 0.5 - c.x, s.y + 0.5 - c.y) < 4);
       if (k >= 0) sim.sources.splice(k, 1);
-      else if (sim.sources.length < 6) sim.sources.push({ x: Math.min(NX - 3, Math.max(2, hover.x | 0)), y: Math.min(NY - 3, Math.max(2, hover.y | 0)), r: 1.5, Q: st.Q });
-    } else ptr = hover;
-    ev.preventDefault();
-  });
-  cv.addEventListener('pointermove', (ev) => { hover = toCell(ev); if (ptr) ptr = hover; });
-  const up = () => { ptr = null; };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { up(); hover = null; });
-  cv.addEventListener('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hover = null; });
+      else if (sim.sources.length < 6) sim.sources.push({ x: Math.min(NX - 3, Math.max(2, c.x | 0)), y: Math.min(NY - 3, Math.max(2, c.y | 0)), r: 1.5, Q: st.Q });
+    } else ptr = c;
+  }
+  function move(ev) {
+    if (pts.has(ev.pointerId)) pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (orbit) {
+      if (pts.size >= 2) {
+        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+        if (pinch) { cam.dist = Math.min(14000, Math.max(900, cam.dist * pinch / Math.max(d, 1))); turn(mx - orbit[0], my - orbit[1]); }
+        pinch = d; orbit = [mx, my];
+      } else { turn(ev.clientX - orbit[0], ev.clientY - orbit[1]); orbit = [ev.clientX, ev.clientY]; }
+      return;
+    }
+    const c = locate(ev); hover = c; if (ptr && c) ptr = c;
+  }
+  function end(ev) {
+    pts.delete(ev.pointerId);
+    if (!pts.size) { ptr = null; orbit = null; } else if (orbit) { const a = [...pts.values()][0]; orbit = [a[0], a[1]]; pinch = 0; }
+  }
+  for (const el of [cv, gcv]) {
+    el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', (ev) => { end(ev); hover = null; });
+    el.addEventListener('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hover = null; });
+    el.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  }
+  gcv.addEventListener('wheel', (ev) => { ev.preventDefault(); cam.dist = Math.min(14000, Math.max(900, cam.dist * Math.exp(ev.deltaY * 0.0012))); }, { passive: false });
 
   const dLog = (v) => 0.5e-3 * Math.pow(256, v / 100), dInv = (d) => Math.round(100 * Math.log(d / 0.5e-3) / Math.log(256));
   const dTxt = (d) => { const mm = d * 1e3; return (mm < 2 ? mm.toFixed(1) + ' mm(砂)' : mm < 64 ? mm.toFixed(0) + ' mm(礫)' : mm.toFixed(0) + ' mm(大きな礫)'); };
@@ -346,6 +506,11 @@
     for (const b of document.querySelectorAll('#presets button')) b.setAttribute('aria-pressed', b.dataset.p === st.preset);
     for (const b of document.querySelectorAll('#tool button')) b.setAttribute('aria-pressed', b.dataset.v === st.tool);
     for (const b of document.querySelectorAll('#view button')) b.setAttribute('aria-pressed', b.dataset.v === st.view);
+    for (const b of document.querySelectorAll('#mode button')) b.setAttribute('aria-pressed', b.dataset.v === st.mode);
+    $('ex').value = cam.ex; $('ex-v').textContent = '×' + cam.ex; $('ex').disabled = st.mode !== '3d';
+    document.querySelector('#tool button[data-v=view]').disabled = st.mode !== '3d';
+    $('ax-l').textContent = st.mode === '3d' ? '白い柱と輪が水源' : '白い丸が水源';
+    $('ax-r').textContent = st.mode === '3d' ? (st.tool === 'view' ? 'ドラッグで回転、ホイール・ピンチで拡大' : 'ドラッグで地形を作る(右ドラッグ・2 本指で回転)') : 'ドラッグで地形を作る';
     $('hint').textContent = HINT[st.preset];
     const g = grain(st.d);
     $('grain-l').textContent = `この粒が動き出す掃流力 ${g.tauC.toFixed(1)} Pa、沈む速さ ${(g.ws * 100).toFixed(0)} cm/s`;
@@ -364,6 +529,8 @@
   on('brush', (v) => { st.brush = v; });
   $('presets').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) load(b.dataset.p); });
   $('tool').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { st.tool = b.dataset.v; syncUI(); } });
+  $('mode').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.v); });
+  on('ex', (v) => { cam.ex = v; });
   $('view').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { st.view = b.dataset.v; syncUI(); } });
   $('contour').addEventListener('change', (e) => { st.contour = e.target.checked; linesDirty = true; });
   $('parts').addEventListener('change', (e) => { st.parts = e.target.checked; });
@@ -375,12 +542,13 @@
 
   // ---- 大きさ ----
   function resize() {
-    const r = Math.min(2, window.devicePixelRatio || 1), w = Math.round(cv.clientWidth * r);
-    if (w && cv.width !== w) { cv.width = w; cv.height = Math.round(w * NY / NX); linesDirty = true; }
+    const r = Math.min(2, window.devicePixelRatio || 1);
+    const el = st.mode === '3d' ? gcv : cv, w = Math.round(el.clientWidth * r);
+    if (w && el.width !== w) { el.width = w; el.height = Math.round(w * NY / NX); linesDirty = true; }
     const pw = Math.round(pc.clientWidth * r);
     if (pw && pc.width !== pw) { pc.width = pw; pc.height = Math.round(pc.clientHeight * r); }
   }
-  new ResizeObserver(resize).observe(cv); new ResizeObserver(resize).observe(pc);
+  new ResizeObserver(resize).observe($('tank')); new ResizeObserver(resize).observe(pc);
 
   // ---- ループ: 1 コマ約 9 ms の範囲でできるだけ先へ進める ----
   let last = performance.now(), cost = 1.2, acc = 0, shown = 0;
@@ -401,6 +569,9 @@
     if (frame % 20 === 1) profile();
     requestAnimationFrame(tick);
   }
-  window.__terrain = { sim, st, load, render, profile, stats, apply };
-  resize(); load('sea'); requestAnimationFrame(tick);
+  window.__terrain = { sim, st, cam, load, render, profile, stats, apply, setMode };
+  // 立体表示が使えない環境では、真上からの表示だけにする
+  try { if (!GL) throw new Error('no webgl2'); init3d(); } catch (e) { G3.prog = null; document.querySelector('#mode button[data-v="3d"]').disabled = true; }
+  gcv.style.display = 'none';
+  resize(); load('sea'); setMode(G3.prog ? '3d' : '2d'); requestAnimationFrame(tick);
 })();
