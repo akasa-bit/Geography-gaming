@@ -11,7 +11,7 @@
   const undo = [];
   let stats = null;
   const resetStats = () => {
-    stats = { t: 0, mFx: 0, mFy: 0, amp: 0, sign: 0, cross: [] };
+    stats = { t: 0, mFx: 0, mFy: 0, mU: sim.U, amp: 0, sign: 0, cross: [] };
   };
 
   // ---- 色 ----
@@ -66,7 +66,7 @@
   };
   const spawn = (k, anywhere) => {
     for (let t = 0; t < 30; t++) {
-      const x = anywhere ? rnd() * (NX - 1) : rnd() * 2;
+      const x = anywhere ? rnd() * (NX - 1) : rnd() * 6;
       const y = 1 + rnd() * (NY - 3);
       if (isWater(x, y)) { P.x[k] = P.ox[k] = x; P.y[k] = P.oy[k] = y; P.age[k] = 0; return; }
     }
@@ -88,7 +88,7 @@
       const [u2, v2] = vel(P.x[k] + u1 * steps * 0.5, P.y[k] + v1 * steps * 0.5);
       P.x[k] += u2 * steps; P.y[k] += v2 * steps;
       P.age[k]++;
-      if (P.x[k] >= NX - 1 || P.x[k] < 0 || !isWater(P.x[k], P.y[k]) || P.age[k] > 2400) spawn(k, rnd() < 0.3);
+      if (P.x[k] >= NX - 1 || P.x[k] < 0 || !isWater(P.x[k], P.y[k]) || P.age[k] > 2400) spawn(k, rnd() < 0.3 || rnd() > sim.Uin / sim.U); // 流入が絞られたら上流端から出す粒子も減らす
     }
   };
 
@@ -151,6 +151,13 @@
     s.t++;
     const k1 = 1 / 1500, k2 = 1 / 400;
     s.mFx += (sim.fx - s.mFx) * (s.t < 1500 ? 1 / s.t : k1);
+    // 接近流速: 上流の吸収層のすぐ下流の断面で測った平均流速(障害物でせき止められると U₀ より遅くなる)
+    if (s.t % 10 === 1) {
+      const xa = sim.sponge.inL + 4;
+      let m = 0, c = 0;
+      for (let y = 1; y < NY - 1; y++) { const i = y * NX + xa; if (!sim.solid[i]) { m += sim.ux[i]; c++; } }
+      if (c) s.mU += (m / c - s.mU) * (s.t < 1500 ? 0.2 : 0.02);
+    }
     s.mFy += (sim.fy - s.mFy) * (s.t < 400 ? 1 / s.t : k2);
     const d = sim.fy - s.mFy;
     s.amp += (Math.abs(d) - s.amp) * k2;
@@ -163,12 +170,20 @@
   const fmt = (v, d) => (isFinite(v) ? v.toFixed(d) : '—');
   let fr = sim.frontal();
   const showStats = () => {
-    const U = sim.U, nu = sim.nu;
+    const U = stats.mU > 0.2 * sim.U ? stats.mU : sim.U, nu = sim.nu;
     const L = fr.maxRun || (NY - 2);
     $('re').textContent = Math.round(U * L / nu).toLocaleString('ja-JP');
-    $('re-l').textContent = fr.maxRun ? `L = 障害物の幅 ${L} 格子` : `L = 川幅 ${L} 格子`;
+    $('re-l').textContent = (fr.maxRun ? `L = 障害物の幅 ${L} 格子` : `L = 川幅 ${L} 格子`) + `, 接近流速 ${(U / sim.U).toFixed(2)} U₀`;
     $('ma').textContent = fmt(U * Math.sqrt(3), 3);
     const s = stats;
+    const choked = sim.Uin < 0.97 * sim.U;
+    if (choked) $('re-l').textContent += '(せき止めで流入が減少)';
+    const slow = U < 0.5 * sim.U;
+    if (fr.total && slow) {
+      $('cd').textContent = '—'; $('cd-l').textContent = '流れがせき止められて測れません';
+      $('st').textContent = '—'; $('st-l').textContent = '流れがせき止められて測れません';
+      return;
+    }
     if (fr.total && s.t > 3000) {
       $('cd').textContent = fmt(s.mFx / (0.5 * U * U * fr.total), 2);
       $('cd-l').textContent = `投影幅 ${fr.total} 格子で割った値`;
@@ -368,7 +383,7 @@
       stepsWin += steps;
       if (sim.unstable) {
         sim.resetFlow(); resetStats();
-        $('probe').textContent = '計算が不安定になったので流れを初期化しました。粘性を上げるか流入速度を下げてください。';
+        $('probe').textContent = '計算が破綻しかけたので流れを初期化しました。粘性を上げるか、流入速度を下げてください。';
       }
       if (st.parts) moveParts(steps);
     }

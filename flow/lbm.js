@@ -25,6 +25,17 @@
     this.fx = 0; this.fy = 0; // 直前の1ステップで障害物が受けた力
     this.time = 0;
     this.unstable = false;
+    // 吸収層(スポンジ層): 両端の近くで分布を目標の平衡状態へ少しずつ寄せ、
+    // 圧力の波(音波)を跳ね返さずに吸い込む
+    this.sponge = { inL: 24, outL: 48, smax: 0.25, inMode: 'vel', outMode: 'full' };
+    this.sig = new Float32Array(nx);
+    // 速度の上限(格子単位)。音速 1/√3 ≈ 0.577 に近づくと計算が破綻するので、
+    // 障害物のすき間で水が極端に速くなった所だけ平衡分布の速度を抑える(0 で無効)
+    this.umax = 0.3;
+    // 上流の圧力(水位)の上限。上流の密度が 1 + max(3·K·½U², 0.08) を超えたら流入量 Uin を減らす(背水)。
+    // K = 8 は、ベルヌーイの式ですき間の流速が約 4U になる圧力(実際は速度の上限 0.3 と損失で頭打ち)
+    this.headK = 8;
+    this.Uin = this.U;
     for (var x = 0; x < nx; x++) { this.solid[x] = 1; this.solid[(ny - 1) * nx + x] = 1; }
     this.resetFlow();
   }
@@ -45,6 +56,7 @@
       this.setEq(this.f, i, 1, this.U, 0);
       this.rho[i] = 1; this.ux[i] = this.U; this.uy[i] = 0;
     }
+    this.Uin = this.U;
     this.time = 0; this.unstable = false;
   };
 
@@ -63,8 +75,13 @@
     var nx = this.nx, ny = this.ny, n = this.n;
     var f = this.f, g = this.g, solid = this.solid, R = this.rho, UX = this.ux, UY = this.uy;
     var post = this.post;
-    var U = this.U, tau0 = 3 * this.nu + 0.5, C = 18 * Math.SQRT2 * this.cs * this.cs;
-    var x, y, i, j, s, q;
+    var U = this.Uin, tau0 = 3 * this.nu + 0.5, C = 18 * Math.SQRT2 * this.cs * this.cs;
+    var x, y, i, j, s, q, umax2 = this.umax * this.umax;
+    var sp = this.sponge, sig = this.sig;
+    for (x = 0; x < nx; x++) {
+      var dIn = sp.inL > 0 ? (sp.inL - x) / sp.inL : 0, dOut = sp.outL > 0 ? (x - (nx - 1 - sp.outL)) / sp.outL : 0;
+      sig[x] = sp.smax * Math.max(dIn > 0 ? dIn * dIn : 0, dOut > 0 ? dOut * dOut : 0);
+    }
 
     // 境界: 上流端は速度 U の一様流(密度は隣の列から外挿)、
     // 下流端は圧力一定(密度 1、速度は隣の列から外挿 = 勾配ゼロ)
@@ -95,6 +112,8 @@
         if (!(rho > 0.2 && rho < 5)) { bad = true; rho = 1; }
         var ux = (f1 - f3 + f5 - f6 - f7 + f8) / rho;
         var uy = (f2 - f4 + f5 + f6 - f7 - f8) / rho;
+        var u2 = ux * ux + uy * uy;
+        if (umax2 > 0 && u2 > umax2) { var sc = Math.sqrt(umax2 / u2); ux *= sc; uy *= sc; }
         R[i] = rho; UX[i] = ux; UY[i] = uy;
 
         var usq = 1.5 * (ux * ux + uy * uy);
@@ -126,6 +145,23 @@
           p3 = f3 + om * (e3 - f3), p4 = f4 + om * (e4 - f4), p5 = f5 + om * (e5 - f5),
           p6 = f6 + om * (e6 - f6), p7 = f7 + om * (e7 - f7), p8 = f8 + om * (e8 - f8);
 
+        var sg = sig[x];
+        if (sg > 0) {
+          var md = x < nx / 2 ? sp.inMode : sp.outMode;
+          // 'vel': 速度だけ U へ(密度=水の量はそのまま) / 'full': 密度1・速度U へ / 'rho': 密度だけ1へ
+          var tr = md === 'vel' ? rho : 1, tx = md === 'rho' ? ux : U, ty = md === 'rho' ? uy : 0;
+          var tq = 1.5 * (tx * tx + ty * ty), t5 = tx + ty, t6 = -tx + ty;
+          p0 += sg * (W[0] * tr * (1 - tq) - p0);
+          p1 += sg * (W[1] * tr * (1 + 3 * tx + 4.5 * tx * tx - tq) - p1);
+          p2 += sg * (W[2] * tr * (1 + 3 * ty + 4.5 * ty * ty - tq) - p2);
+          p3 += sg * (W[3] * tr * (1 - 3 * tx + 4.5 * tx * tx - tq) - p3);
+          p4 += sg * (W[4] * tr * (1 - 3 * ty + 4.5 * ty * ty - tq) - p4);
+          p5 += sg * (W[5] * tr * (1 + 3 * t5 + 4.5 * t5 * t5 - tq) - p5);
+          p6 += sg * (W[6] * tr * (1 + 3 * t6 + 4.5 * t6 * t6 - tq) - p6);
+          p7 += sg * (W[7] * tr * (1 - 3 * t5 + 4.5 * t5 * t5 - tq) - p7);
+          p8 += sg * (W[8] * tr * (1 - 3 * t6 + 4.5 * t6 * t6 - tq) - p8);
+        }
+
         // 並進(押し出し型)。固体に向かう分布は跳ね返し(bounce-back)、障害物が受ける運動量を数える
         if (x > 0 && x < nx - 1) {
           g[i] = p0;
@@ -153,6 +189,18 @@
       }
     }
     this.f = g; this.g = f;
+
+    // 背水: 上流の吸収層の終わりの断面で平均密度を測り、上限を超えたら流入量を絞る
+    var xa = sp.inL > 0 ? sp.inL : 2, ra = 0, ca = 0;
+    for (y = 1; y < ny - 1; y++) { i = y * nx + xa; if (!solid[i]) { ra += R[i]; ca++; } }
+    if (ca) {
+      ra /= ca;
+      // 下限 0.08: 摩擦だけで圧力が上がる細い水路・高粘性の流れでは絞らない(密度の変化 8% までは圧縮性の誤差が小さい)
+      var lim = 1 + Math.max(3 * this.headK * 0.5 * this.U * this.U, 0.08);
+      if (ra > lim) this.Uin *= 1 - Math.min(0.004, (ra - lim) * 0.2);
+      else this.Uin += (this.U - this.Uin) * 0.0015;
+      if (this.Uin > this.U) this.Uin = this.U;
+    }
     this.fx = Fx; this.fy = Fy;
     this.time++;
     if (bad) this.unstable = true;

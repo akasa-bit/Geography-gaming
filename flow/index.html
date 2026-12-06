@@ -20,15 +20,15 @@ html,body{margin:0;background:var(--bg);color:var(--ink)}
 body{font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
 .band{padding-inline:max(4vw,16px);max-width:1320px;margin-inline:auto}
 .num{font-family:Inter,"Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:end;padding-block:28px 18px}
-h1{font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
-header p{margin:0;color:var(--mute);max-width:40em}
-.stats{display:grid;grid-template-columns:repeat(4,auto);gap:4px 28px;margin:0}
+header{display:grid;grid-template-columns:minmax(0,31rem) minmax(0,1fr);gap:20px 40px;align-items:end;padding-block:28px 18px}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
+header p{margin:0;color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 24px;margin:0}
 .stats div{display:grid;gap:2px}
 .stats dt{font-size:13px;color:var(--mute)}
 .stats dd{margin:0;font:700 30px/1.1 Inter,sans-serif;font-variant-numeric:tabular-nums}
 .stats dd.re{color:var(--acc)}
-.stats small{font-size:13px;color:var(--mute);white-space:nowrap}
+.stats small{font-size:13px;color:var(--mute);max-width:14em}
 .axis{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:end;font-size:14px;color:var(--mute);margin-bottom:8px}
 .legend{display:grid;gap:4px;max-width:420px;width:100%;justify-self:center}
 .legend .t{font-size:13px;text-align:center;color:var(--ink)}
@@ -75,6 +75,7 @@ th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)
 th{color:var(--mute);font-weight:500}
 td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
 .note{font-size:13px;color:var(--mute);margin-top:10px}
+@media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1000px){.ctrl{grid-template-columns:repeat(2,minmax(0,1fr))}.about{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){header{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 12px}.stats dd{font-size:24px}.stats small{white-space:normal}}
 @media(max-width:600px){.ctrl{grid-template-columns:minmax(0,1fr)}.axis{grid-template-columns:minmax(0,1fr);gap:6px}.axis>span{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.perf{float:none;display:block;margin:0}}
@@ -160,7 +161,9 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
     <div class="eq">f<sub>i</sub>(<b>x</b>+<b>c</b><sub>i</sub>, t+1) = f<sub>i</sub> − (f<sub>i</sub> − f<sub>i</sub><sup>eq</sup>) / τ,&nbsp;&nbsp;ν = (τ − ½) / 3</div>
     <p>チャップマン–エンスコッグ展開により、この規則は誤差 O(Ma²) でナビエ–ストークス方程式に一致します。速度の大きい所では格子より小さな渦の効果を Smagorinsky モデル(C<sub>s</sub> = 0.1)で粘性として足しています。</p>
     <h3>境界と計測</h3>
-    <p>上流端は一様な流入(速度一定)、下流端は圧力一定で速度の勾配ゼロの流出、岸と障害物は跳ね返し(壁で速度ゼロ)です。障害物が受ける力は運動量交換法で毎ステップ集計し、流れ方向の力から抗力係数 C<sub>D</sub>、横向きの力が振れる周期 T から St = L / (U₀T) を出しています。</p>
+    <p>上流端は一様な流入(速度一定)、下流端は圧力一定で速度の勾配ゼロの流出、岸と障害物は跳ね返し(壁で速度ゼロ)です。両端には吸収層(上流 24 格子、下流 48 格子)があり、分布を一様流の平衡状態へ少しずつ寄せて、障害物を置いたときに出る圧力の波を跳ね返さずに吸い込みます。吸収層がないと、波が両端で反射して水路全体が共鳴し、流れが周期的に脈打ちます。下流の吸収層の中では渦が消えていきます。</p>
+    <p>障害物が受ける力は運動量交換法で毎ステップ集計し、流れ方向の力から抗力係数 C<sub>D</sub>、横向きの力が振れる周期 T から St = L / (UT) を出しています。U は上流の吸収層のすぐ下流で測った接近流速で、障害物で水がせき止められると U₀ より遅くなります。</p>
+    <p>この手法は流速が音速(格子単位で 0.577)に近づくと破綻します。そこで2つの安全策を入れています。障害物のすき間で水が 0.3(初期設定の流入速度の3倍)を超える所では、平衡分布の速度を頭打ちにします。また、川を大きくせき止めて上流の圧力(水位)が上限を超えたときは、流入量を自動で減らします(背水)。2次元の非圧縮計算では水位の上昇を表せないので、その代わりです。検証した流れはどれもこの2つの安全策が働く範囲に入っていません。</p>
     <h3>本物の川との関係(相似則)</h3>
     <p>流れの形はレイノルズ数 Re = U₀L/ν だけで決まります。幅 1 m の橋脚に 1 m/s の水が当たると Re は約 100 万、幅 20 m の川全体では約 2000 万です。画面の流れは表示された Re の流れで、本物の川の乱れの細かさまでは再現しません。粘性を下げると Re が上がり、渦の列(カルマン渦列)が乱れていく様子は確かめられます。</p>
   </div>
@@ -172,12 +175,12 @@ td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-
       <tbody>
         <tr><td>まっすぐな水路の速度分布(ポアズイユ流)</td><td>川幅 40 格子, Re = 20</td><td class="n">最大/平均 1.498<br>理論解との差 0.07%</td><td class="n">1.5(放物線)</td></tr>
         <tr><td>円柱の後ろの渦列, 川幅の 10% をふさぐ</td><td>Re = 100, 直径 20 格子</td><td class="n">St 0.193<br>C<sub>D</sub> 1.71</td><td class="n">壁の影響あり</td></tr>
-        <tr><td>同じ, 川幅の 5% をふさぐ</td><td>Re = 100, 直径 20 格子</td><td class="n">St 0.177<br>C<sub>D</sub> 1.55</td><td class="n">壁の影響あり</td></tr>
-        <tr><td>同じ, 格子を 1.5 倍細かく</td><td>Re = 100, 直径 30 格子</td><td class="n">St 0.177<br>C<sub>D</sub> 1.52</td><td class="n">格子による差 約1%</td></tr>
-        <tr><td>壁の影響ゼロへ外挿</td><td>上の 10% と 5% から直線外挿</td><td class="n">St 0.161<br>C<sub>D</sub> 1.38</td><td class="n">St 0.165<br>C<sub>D</sub> 約1.33〜1.40</td></tr>
+        <tr><td>同じ, 川幅の 5% をふさぐ</td><td>Re = 100, 直径 20 格子</td><td class="n">St 0.179<br>C<sub>D</sub> 1.59</td><td class="n">壁の影響あり</td></tr>
+        <tr><td>同じ, 格子を 1.5 倍細かく</td><td>Re = 100, 直径 30 格子</td><td class="n">St 0.176<br>C<sub>D</sub> 1.53</td><td class="n">格子による差<br>St 1%, C<sub>D</sub> 4%</td></tr>
+        <tr><td>壁の影響ゼロへ外挿</td><td>上の 10% と 5% から直線外挿</td><td class="n">St 0.165<br>C<sub>D</sub> 1.47</td><td class="n">St 0.165<br>C<sub>D</sub> 約1.33〜1.40</td></tr>
       </tbody>
     </table></div>
-    <p class="note">円柱の基準値は、ストローハル数が Williamson(1996)の実験式 St = 0.2665 − 1.018/√Re、抗力係数が2次元数値計算の文献値の範囲。円柱の試験は乱流モデルなし(C<sub>s</sub> = 0)で行い、C<sub>s</sub> = 0.1 にしても St の差は 0.2% でした。岸が近いほど流れが絞られて St と C<sub>D</sub> が大きくなるので、画面の水路(障害物が川幅の1割ほど)では表示値が基準値よりやや大きく出ます。</p>
+    <p class="note">円柱の基準値は、ストローハル数が Williamson(1996)の実験式 St = 0.2665 − 1.018/√Re、抗力係数が2次元数値計算の文献値の範囲です。円柱の試験は乱流モデルなし(C<sub>s</sub> = 0)で行い、C<sub>s</sub> = 0.1 にしても St の差は 0.2% でした。St は基準値とよく合います。C<sub>D</sub> は外挿しても基準値より 5〜10% 大きく、格子を細かくすると下がるので、格子の粗さによる誤差が残っています。岸が近いほど流れが絞られて St と C<sub>D</sub> が大きくなるので、画面の水路(障害物が川幅の1割ほど)では、表示値が基準値よりやや大きく出ます。どの試験でも、速度の上限と流入の絞りは一度も働いていません。</p>
   </div>
 </section>
 <script src="app.js"></script>
