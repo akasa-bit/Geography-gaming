@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地形をつくる川</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE 実験室の道具: 静かで正確、数字は読みやすく
+   IDEA 真上から見た地形模型。水が低い方へ流れ、急な所を削り、ゆるい所に積もらせて、地形そのものを作り変える
+   PICTURE 陰影のついた暗い地形図。等高線の上を明るい水色の川が走り、濁りが黄色く流れ、砂色の扇状地や三角州が育つ
+   COLOUR 黒の地、陰影の土色、水の青、土砂の黄土、侵食の橙、堆積の緑、岩の青灰。強調は水色
+   TYPE Zen Kaku Gothic New(本文と見出し)+ Inter(数値)
+   LAYOUT 見出しと計測値を1段 → 地図(全幅)→ 川の縦断面図 → 操作パネル4区画 → 見どころ・計算の中身・検証。600px以下は縦積み */
+:root{color-scheme:dark;--bg:#000;--panel:#0a0c0f;--line:#1c2128;--ink:#e7edf3;--mute:#8d99a8;--acc:#3fcdec;--accdim:#0f3a48}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink)}
+body{font:16px/1.6 "Zen Kaku Gothic New",system-ui,sans-serif;overflow-x:clip}
+.band{padding-inline:max(4vw,16px);max-width:1320px;margin-inline:auto}
+.num{font-family:Inter,"Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
+header{display:grid;grid-template-columns:minmax(0,31rem) minmax(0,1fr);gap:20px 40px;align-items:end;padding-block:28px 18px}
+h1{font-size:clamp(28px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
+header p{margin:0;color:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 24px;margin:0}
+.stats div{display:grid;gap:2px}
+.stats dt{font-size:13px;color:var(--mute)}
+.stats dd{margin:0;font:700 clamp(22px,2.2vw,28px)/1.15 Inter,"Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats dd.re{color:var(--acc)}
+.stats small{font-size:13px;color:var(--mute);max-width:14em}
+.axis{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:end;font-size:14px;color:var(--mute);margin-bottom:8px}
+.legend{display:grid;gap:4px;max-width:460px;width:100%;justify-self:center}
+.legend .t{font-size:13px;text-align:center;color:var(--ink)}
+.bar{height:10px;border-radius:2px}
+.bar.speed{background:linear-gradient(90deg,#000,#061530 16%,#0c3f93 36%,#1879db 55%,#2cbde8 72%,#95eaf3 87%,#f6fffe);outline:1px solid var(--line)}
+.bar.mix{background:linear-gradient(90deg,#061530,#0c3f93 25%,#1879db 45%,#2cbde8 62%,#95eaf3 74%,#000 74%,#000 78%,#7a5c25 78%,#f2b84b);outline:1px solid var(--line)}
+.bar.shear{background:linear-gradient(90deg,#000,#0b2247 30%,#2a5fa8 49.5%,#c2410c 50.5%,#ff8a1f 70%,#ffd76a 88%,#fffbe6);outline:1px solid var(--line)}
+.bar.change{background:linear-gradient(90deg,#ff6a1a,#ff6a1a 12%,transparent 12%,transparent 88%,#35d6a4 88%)}
+.ticks{display:flex;justify-content:space-between;font:13px Inter,sans-serif;color:var(--mute)}
+.tank{position:relative;width:100%;border-block:1px solid #3a332b;background:#000}
+.tank canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.probe{min-height:1.6em;margin:8px 0 0;font-size:14px;color:var(--mute);font-variant-numeric:tabular-nums}
+.perf{float:right;margin-left:12px}
+.ctrl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding-block:18px 36px}
+fieldset{margin:0;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:12px 14px 14px;display:grid;gap:12px;align-content:start}
+legend.h{font-size:14px;font-weight:700;padding:0 6px;color:var(--ink)}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{flex:1;border:0;border-radius:0}
+.seg button+button{border-left:1px solid var(--line)}
+button{font:inherit;font-size:15px;color:var(--ink);background:#12161b;border:1px solid var(--line);border-radius:6px;min-height:44px;padding:0 12px;cursor:pointer}
+button:hover{background:#192028}
+button[aria-pressed=true]{background:var(--accdim);color:#dff8ff;box-shadow:inset 0 -2px 0 var(--acc)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row button{flex:1 1 auto}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+label.r{display:grid;gap:2px;font-size:14px}
+label.r span{display:flex;justify-content:space-between;gap:8px}
+label.r b{font:500 14px Inter,sans-serif;color:var(--acc);white-space:nowrap}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:32px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;background:#232a33;border-radius:2px}
+input[type=range]::-moz-range-track{height:4px;background:#232a33;border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:var(--acc);margin-top:-7px;border:2px solid #000}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--acc);border:2px solid #000}
+label.ck{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+label.ck input{width:20px;height:20px;accent-color:var(--acc)}
+.hint{font-size:13px;color:var(--mute);margin:0}
+.about{border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:40px;padding-block:40px 56px}
+.about h2{font-size:22px;line-height:1.2;margin:0 0 12px}
+.about h3{font-size:16px;margin:22px 0 6px}
+.about p{margin:0 0 10px;color:#c9d3dd;max-width:42em}
+.eq{font:15px/1.7 Inter,"Zen Kaku Gothic New",serif;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin:8px 0 12px;overflow-x:auto;white-space:nowrap}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500}
+td.n{text-align:right;font-family:Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+@media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1000px){.ctrl{grid-template-columns:repeat(2,minmax(0,1fr))}.about{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){header{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 12px}.stats dd{font-size:24px}.stats small{white-space:normal}}
+@media(max-width:600px){.ctrl{grid-template-columns:minmax(0,1fr)}.axis{grid-template-columns:minmax(0,1fr);gap:6px}.axis>span{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.perf{float:none;display:block;margin:0}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+.fig{position:relative;height:300px;margin:6px 0 4px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{font:13px Inter,"Zen Kaku Gothic New",sans-serif;fill:#8d99a8}
+.fig text.z{font-size:14px;fill:#e7edf3;font-weight:500}
+.key{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;color:var(--mute);margin:0 0 6px}
+.key i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+.seg3 button{padding:0 6px;font-size:14px}
+.tank{aspect-ratio:240/135}
+.prof{margin:14px 0 0}
+.prof h2{font-size:15px;margin:0 0 4px;font-weight:700}
+.prof canvas{display:block;width:100%;height:190px;border:1px solid var(--line);background:var(--panel);border-radius:6px}
+.prof p{font-size:14px;color:var(--mute);margin:6px 0 0;font-variant-numeric:tabular-nums}
+.prof .key{margin-top:4px}
+.grid5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.grid5 button{padding:0 4px;font-size:14px}
+.grid3 button{padding:0 4px}
+.about ul{margin:0 0 10px;padding-left:1.2em;color:#c9d3dd;max-width:42em}
+.about li{margin-bottom:6px}
+@media(max-width:600px){.prof canvas{height:160px}}
+</style>
+<script src="terrain.js"></script>
+</head>
+<body>
+<header class="band">
+  <div>
+    <h1>地形をつくる川</h1>
+    <p>標高のある地形の上を、水が低い方へ流れます。流速は勾配と水深から決まり、速い所では川底が削られ(侵食)、土砂が運ばれ(運搬)、流れがゆるむ所に積もります(堆積)。1格子は 20 m、地図は 4.8 km × 2.7 km です。</p>
+  </div>
+  <dl class="stats">
+    <div><dt>経過時間</dt><dd id="time">—</dd><small id="time-l"></small></div>
+    <div><dt>流れ込む水</dt><dd class="re" id="q">—</dd><small id="q-l"></small></div>
+    <div><dt>削られた土砂</dt><dd id="ero">—</dd><small id="ero-l"></small></div>
+    <div><dt>堆積した土砂</dt><dd id="dep">—</dd><small id="dep-l"></small></div>
+  </dl>
+</header>
+
+<main class="band">
+  <div class="axis">
+    <span>白い丸が水源</span>
+    <div class="legend">
+      <div class="t" id="leg-t"></div>
+      <div class="bar" id="leg-bar" style="outline:1px solid var(--line)"></div>
+      <div class="ticks" id="leg-k"></div>
+    </div>
+    <span>ドラッグで地形を作る</span>
+  </div>
+  <div class="tank" id="tank"><canvas id="sim" aria-label="真上から見た地形と川。ドラッグで地面を盛る・掘る"></canvas></div>
+  <p class="probe"><span class="perf num" id="perf"></span><span id="probe"></span></p>
+
+  <div class="prof">
+    <h2>川の縦断面図(水源から、流れのいちばん太い所をたどった断面)</h2>
+    <canvas id="prof" aria-label="川に沿った川底と水面の高さ"></canvas>
+    <p class="key"><span><i style="background:#95eaf3"></i>水面</span><span><i style="background:#6b6048;height:8px"></i>いまの川底</span><span><i style="background:repeating-linear-gradient(90deg,#e7edf3 0 4px,transparent 4px 7px)"></i>最初の川底</span></p>
+    <p id="prof-l"></p>
+  </div>
+
+  <div class="ctrl">
+    <fieldset>
+      <legend class="h">水と土砂の条件</legend>
+      <label class="r"><span>水源の流量 <b id="qs-v" class="num"></b></span><input type="range" id="qs" min="5" max="200" step="5" value="60"></label>
+      <label class="r"><span>雨 <b id="rain-v" class="num"></b></span><input type="range" id="rain" min="0" max="60" step="5" value="0"></label>
+      <label class="r"><span>土砂の粒径 <b id="d-v" class="num"></b></span><input type="range" id="d" min="0" max="100" value="63"></label>
+      <p class="hint" id="grain-l"></p>
+      <label class="r"><span>上流からの土砂 <b id="feed-v" class="num"></b></span><input type="range" id="feed" min="0" max="24" value="2"></label>
+      <label class="r"><span>海面の高さ <b id="sea-v" class="num"></b></span><input type="range" id="sea" min="-5" max="60" value="0"></label>
+    </fieldset>
+    <fieldset>
+      <legend class="h">地形を選ぶ</legend>
+      <div class="grid3" id="presets" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <button data-p="sea">山から海へ</button>
+        <button data-p="fan">扇状地</button>
+        <button data-p="fall">滝</button>
+        <button data-p="lake">湖</button>
+        <button data-p="plane">自由な斜面</button>
+      </div>
+      <p class="hint" id="hint"></p>
+      <div class="row"><button id="rewind">最初の地形に戻す</button></div>
+    </fieldset>
+    <fieldset>
+      <legend class="h">地形を作る</legend>
+      <div class="grid5" id="tool">
+        <button data-v="up" aria-pressed="true">盛る</button>
+        <button data-v="down" aria-pressed="false">掘る</button>
+        <button data-v="rock" aria-pressed="false">岩</button>
+        <button data-v="soil" aria-pressed="false">土</button>
+        <button data-v="source" aria-pressed="false">水源</button>
+      </div>
+      <p class="hint">「岩」はなぞった所を削れない岩に、「土」は削れる土に変えます。「水源」は押した所に水源を置き、水源を押すと取り除きます(6 つまで)。</p>
+      <label class="r"><span>筆の太さ <b id="brush-v">160 m</b></span><input type="range" id="brush" min="2" max="14" value="4"></label>
+      <div class="row"><button id="undo">取り消し</button><button id="drain">水を抜く</button></div>
+    </fieldset>
+    <fieldset>
+      <legend class="h">表示と進み方</legend>
+      <div class="grid3" id="view" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <button data-v="flow" aria-pressed="true">流れと土砂</button>
+        <button data-v="depth" aria-pressed="false">水深</button>
+        <button data-v="shear" aria-pressed="false">侵食力</button>
+        <button data-v="change" aria-pressed="false">地形の変化</button>
+      </div>
+      <label class="r"><span>地形変化の早回し <b id="m-v" class="num"></b></span><input type="range" id="m" min="0" max="6" value="4"></label>
+      <label class="ck"><input type="checkbox" id="erode" checked>侵食と堆積を計算する</label>
+      <label class="ck"><input type="checkbox" id="contour" checked>等高線を描く</label>
+      <label class="ck"><input type="checkbox" id="parts" checked>流れの向きを粒で示す</label>
+      <div class="row"><button id="pause" aria-pressed="false">一時停止</button></div>
+    </fieldset>
+  </div>
+</main>
+
+<section class="band about">
+  <div>
+    <h2>見どころ: 勾配と水深が、流れと地形を決める</h2>
+    <p>水は水面の高い方から低い方へ流れ、流速は「水面の勾配」と「水深」で決まります(マニングの式)。地図にポインタを置くと、その地点の標高・水深・流速・勾配が読めます。流速が速く浅い流れ(射流、フルード数が 1 より大きい)は山地の急流、遅く深い流れ(常流)は平野の川にあたります。</p>
+    <div class="eq">流速 u = h<sup>2/3</sup> S<sup>1/2</sup> / n&nbsp;&nbsp;(h: 水深, S: 水面の勾配, n: 川底の粗さ = 0.03)</div>
+    <ul>
+      <li><b>急な上流では川底が削られます(下方侵食)。</b>掘れて急になった岸は崩れ、谷が深く広くなっていきます。縦断面図の点線(最初の川底)と見比べてください。</li>
+      <li><b>勾配がゆるむ所で土砂がたまります。</b>流れが遅くなると運べる量が減り、余った分が川底に積もります。谷の出口では扇形に(扇状地)、海や湖に入る所では水面の高さまで(三角州)積もります。</li>
+      <li><b>粒が大きいほど手前で止まります。</b>粒径を礫(数十 mm)にすると山のふもとに、砂(1 mm 前後)にすると河口まで運ばれて積もります。</li>
+      <li><b>海面の高さが、川の終点を決めます(侵食基準面)。</b>海面を下げると川は河口から上流へ向かって掘り下がり、上げると河口が内陸へ移って土砂がたまります。</li>
+      <li><b>硬い岩は段差を残します。</b>「滝」の地形では、岩の帯が削れずに残り、下流だけが掘れていきます。</li>
+      <li><b>湖は土砂をためます。</b>湖に入った土砂は入口に積もり、湖から出る水は土砂を運ぶ余力があるので、出口の高まりを削ります。出口が掘れると湖の水位が下がります。</li>
+    </ul>
+
+    <h2 style="margin-top:32px">計算の中身</h2>
+    <h3>流れ: 浅水方程式</h3>
+    <p>川や洪水の流れの計算に標準的に使われる、水深で平均した流れの式(浅水方程式)を解いています。水の量と運動量が保存され、水面の傾きが流れを加速し、川底の摩擦(マニングの式)が流れを止めようとします。h は水深、z は地面の標高、<b>u</b> は流速です。</p>
+    <div class="eq">∂h/∂t + ∇·(h<b>u</b>) = 雨 + 水源<br>∂(h<b>u</b>)/∂t + ∇·(h<b>u</b><b>u</b>) + g h ∇(h + z) = − g n² |<b>u</b>| <b>u</b> / h<sup>1/3</sup></div>
+    <p>勾配と水深は入力ではなく、この式を解いた結果として決まります。解き方は有限体積法(HLL 近似リーマン解法)で、乾いた地面に水が広がる所、急流、急流が遅い流れにぶつかる跳水、静かな湖を、同じ式のまま扱えます。でこぼこの地形の上で静止した水が動き出さないように、静水圧再構成(Audusse ほか 2004、Chen と Noelle 2017)を使っています。この方法は格子の段差が水深と同じくらいになると斜面を流れ下る力を小さく見積もるので、段差の水圧の補正を加えて、一様な斜面での流速がマニングの式と一致するようにしています。</p>
+    <h3>侵食・運搬・堆積: 運べる量と、実際に運んでいる量の差</h3>
+    <p>水が川底の粒を引きずる力(掃流力 τ)と粒の重さの比がシールズ数 θ です。θ が限界値 θ<sub>c</sub>(Soulsby と Whitehouse 1997 の式)を超えると粒が動き出します。流れが運べる土砂の量 q<sub>s</sub> は、Meyer-Peter と Müller(1948)の流砂量式で求めます。d は粒径、s = 2.65 は粒と水の密度の比です。</p>
+    <div class="eq">τ = ρ g n² u² / h<sup>1/3</sup>,&nbsp;&nbsp;θ = τ / ((ρ<sub>s</sub> − ρ) g d)<br>q<sub>s</sub> = 8 (μθ − θ<sub>c</sub>)<sup>1.5</sup> √((s − 1) g d³),&nbsp;&nbsp;μ = (n′ / n)<sup>1.5</sup>,&nbsp;&nbsp;n′ = d<sup>1/6</sup> / 26</div>
+    <p>μ は、川底の抵抗のうち粒そのものにかかる分だけを取り出す補正です(同じ論文の方法)。水に含まれる土砂の濃度 c は流れに運ばれ、「運べる濃度 c<sub>*</sub> = q<sub>s</sub> / (h u)」との差に比例して川底とやりとりします。c が c<sub>*</sub> より小さければ川底が削れ(侵食)、大きければ積もります(堆積)。やりとりの速さは粒の沈降速度 w<sub>s</sub>(Soulsby 1997)です。</p>
+    <div class="eq">∂(hc)/∂t + ∇·(h<b>u</b>c) = w<sub>s</sub> (c<sub>*</sub> − c),&nbsp;&nbsp;∂z/∂t = − M w<sub>s</sub> (c<sub>*</sub> − c)</div>
+    <p>M は地形変化の早回し倍率です。川底の変化は水の動きよりずっと遅いので、川底の変化だけを M 倍に速める方法(地形変化の加速係数)を使っています。</p>
+    <h3>岸と斜面</h3>
+    <p>土の斜面は、安息角(35°)より急になると崩れて、ちょうど 35° に戻ります。川岸は、水のある格子で削れる量の半分を隣の高い岸から取ることで後退させています。また、傾いた川底を転がる粒は重力で低い方へ寄るので、土砂が動いている所では、運ばれている量と勾配に比例して川底がならされます(河床勾配の効果、係数 1.5)。川が 1 格子幅の溝に掘れ込まず、幅を広げたり流路を変えたりするのは、これらの効果によります。</p>
+  </div>
+  <div>
+    <h2>この計算でわかること、わからないこと</h2>
+    <p><b>地形変化は早回しです。</b>どこが削れ、どこに積もるか、勾配・流量・粒径でどう変わるかは式どおりですが、画面の時間と本物の時間の対応は目安です。見出しの「○日分」は、経過時間に早回し倍率を掛けた値です。</p>
+    <p><b>土砂の粒径は 1 種類です。</b>本物の川では礫から泥までが混ざっていて、上流に礫、下流に砂や泥と分かれて積もります。ここでは粒径を変えて計算し直すことで見比べてください。粘土のように粒どうしがくっつく土は扱えません。</p>
+    <p><b>真上から見た 2 次元の計算です。</b>水深の方向の流れの違いは入っていません。滝の裏側がえぐれて崩れる様子や、カーブのらせん流で蛇行が育つ様子は出ません(蛇行は「川の侵食・運搬・堆積」のページで扱っています)。</p>
+    <p><b>20 m より細かい地形は表せません。</b>川幅は 1〜数格子です。運べる量は、まわり 3×3 格子でならした掃流力と流量から決めています。こうしないと、流速が波の速さに近い所(フルード数が 1 前後)で、格子 2 つ分の周期の川底のでこぼこが 1 m 近くまで育つためです。ならした後も 0.2 m ほどのでこぼこは残ります。</p>
+    <p><b>岩はまったく削れず、土はどこも同じ削れやすさです。</b>本物の岩も長い時間をかけて削れますが、ここでは扱いません。地図の端の 2 格子も削れない設定で、川の出口の高さを固定しています。</p>
+    <p><b>雨は全部、地面を流れます。</b>しみこみや蒸発は入っていません。雨を強くすると、斜面全体が薄い水の膜になって流れます。</p>
+    <p><b>地形変化には安全弁があります。</b>1 ステップで川底が変わる量は水深の 5% までに抑えています。早回しを大きくしたとき、浅い所で変化がゆっくりになることがあります。</p>
+
+    <h2 style="margin-top:32px">検証</h2>
+    <div class="scroll"><table id="val">
+      <thead><tr><th>試験</th><th class="n">この計算</th><th class="n">基準</th></tr></thead>
+      <tbody>
+        <tr><td>静止した湖: でこぼこの底と島のある湖を 2000 ステップ放置</td><td class="n">最大流速 8×10<sup>−14</sup> m/s</td><td class="n">0</td></tr>
+        <tr><td>ダム崩壊(下流に水あり、水深 2 m と 0.5 m): 段波の高さ</td><td class="n">1.1031 m<br>(差 0.04%)</td><td class="n">理論(Stoker)<br>1.1035 m</td></tr>
+        <tr><td>同じ: 段波の位置(40 秒後)</td><td class="n">166.5 m</td><td class="n">166.8 m</td></tr>
+        <tr><td>ダム崩壊(下流が乾いた地面): 水面形の平均誤差</td><td class="n">0.5%</td><td class="n">理論(Ritter)</td></tr>
+        <tr><td>一様な斜面の流れの水深(勾配 1/1000〜1/5、7 通り)</td><td class="n">差 0.0〜2.0%</td><td class="n">マニングの式</td></tr>
+        <tr><td>水の収支: 入った量 − 出た量 − たまった量(同じ 6 通り)</td><td class="n">相対誤差<br>2×10<sup>−13</sup> 以下</td><td class="n">0</td></tr>
+        <tr><td>運べる土砂の濃度: 一様な流れ(粒径 1・4・16 mm)</td><td class="n">差 0.0000%</td><td class="n">Meyer-Peter・Müller<br>の式を別に計算</td></tr>
+        <tr><td>土砂の収支: 川底から出た量 + 供給 = 水中 + 流出(5 つの地形・6 通り、各 40,000 ステップ。早回し 100〜400 倍、雨あり、粒径 0.5〜128 mm を含む)</td><td class="n">相対誤差<br>10<sup>−12</sup> 以下</td><td class="n">0</td></tr>
+        <tr><td>斜面の崩壊: 円柱形の土の山が落ち着いた後の最大勾配</td><td class="n">0.70000<br>体積の変化 10<sup>−12</sup> m³</td><td class="n">tan 35° = 0.700</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">理論値と流砂量式は Python で別に計算して照合しています(ダム崩壊の理論解は、段波の前後で水量と運動量が保存される条件を満たすことも確かめています)。一様な流れの水深の差が大きいのは、流速が波の速さに近い場合(2.0%)と、勾配がごくゆるい場合(0.6%)です。細かい砂(1 mm)では、きれいな水が土砂を拾って運べる濃度に近づくまでの距離が、理論(流速 × 水深 ÷ 沈降速度 = 33 m)より 12% 長く出ます。格子(10 m)が粗いためで、計算法から予想される値(38 m)どおりです。</p>
+  </div>
+</section>
+<script src="terrain-ui.js"></script>
+</body>
+</html>
